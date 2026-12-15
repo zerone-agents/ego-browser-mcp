@@ -32,3 +32,7 @@ pnpm test:coverage
 ```
 
 日常使用 `pnpm test` 运行离线测试，或使用 `pnpm test:watch` 监听变化。构建产物位于 `dist/`。分层用例与真实环境验收见[测试规范](docs/agents/testing.md)。
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE)。

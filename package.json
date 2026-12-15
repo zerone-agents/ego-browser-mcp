@@ -2,6 +2,7 @@
   "name": "ego-browser-mcp",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
