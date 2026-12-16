@@ -2,9 +2,41 @@
 
 独立运行的本地 MCP 服务，通过 BrowserMCP 调度网站适配器，由外部安装的 ego-lite 执行浏览器操作。首个目标客户端是 Codex 和 Zerone App。服务不依赖 Zerone App 或 Kaze。
 
-**当前状态**　可从源码构建并通过 stdio 启动，已验证标准 MCP 客户端和 Codex app-server。尚未发布安装包。接口、部署示例、版本约束和实测数据见 [App #251 接入与验收记录](docs/app-251.md)。
+服务启动时通过 MCP 初始化响应提供 `instructions`。可选的 [ego-browser-mcp Skill](skills/ego-browser-mcp/SKILL.md) 补充多步搜索、结果比较、分页和接管流程。两者均根据当前授权工具工作。接口和实测记录见 [App #251 接入文档](docs/app-251.md)。
 
-## 快速开始
+## 使用安装包
+
+推荐 Node.js 24。另行安装 ego-lite，确保 `ego-browser` 在 MCP 客户端的 PATH 中，或在客户端配置 `EGO_BIN` 的绝对路径。
+
+确认对应版本已发布到 npm 后，可使用以下 stdio 配置。这里演示仅授权两个查询工具。
+
+```json
+{
+  "mcpServers": {
+    "ego": {
+      "command": "npx",
+      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.1.0"],
+      "env": { "EGO_ADAPTER_GRANTS": "bilibili.search,bilibili.video" }
+    }
+  }
+}
+```
+
+在首发前，或使用 GitHub Release 下载的包时，可先执行 `npm install ./zerone-agents-ego-browser-mcp-0.1.0.tgz`。将上面配置中的 command 改为安装目录下 `node_modules/.bin/ego-browser-mcp` 的绝对路径，args 改为空数组。运行 `ego-browser-mcp --version` 查看版本。
+
+## 可选 Skill
+
+将独立的 `ego-browser-mcp-skill-0.1.0.tar.gz` 解压到客户端的 skills 目录，或用 `ego-browser-mcp --skill-path` 定位已安装包中的 Skill 目录。源码中的同一目录位于 `skills/ego-browser-mcp/`。例如在仓库根目录执行以下命令可安装到 Codex，并保留同名的已有安装。
+
+```sh
+skills_dir="${CODEX_HOME:-$HOME/.codex}/skills"
+mkdir -p "$skills_dir"
+test -e "$skills_dir/ego-browser-mcp" || cp -R skills/ego-browser-mcp "$skills_dir/"
+```
+
+重新加载客户端后，可用 `$ego-browser-mcp` 指定该 Skill。Skill 不会自动注册 MCP、修改授权或调用 ego-lite CLI。只使用 MCP 的客户端可直接读取工具描述和参数。
+
+## 从源码启动
 
 使用 Node.js 24 和 pnpm 11.7.0，另行安装 ego-lite 并确保 `ego-browser` 可执行。
 
@@ -56,6 +88,8 @@ pnpm test:coverage
 ```
 
 日常使用 `pnpm test` 运行离线测试，或使用 `pnpm test:watch` 监听变化。构建产物位于 `dist/`。分层用例与真实环境验收见[测试规范](docs/agents/testing.md)。
+
+构建 npm 包、Skill 压缩包和预演标签发布见[发布说明](docs/release.md)。
 
 ## 许可证
 

@@ -1,6 +1,6 @@
 {
-  "name": "ego-browser-mcp",
-  "version": "0.0.0",
+  "name": "@zerone-agents/ego-browser-mcp",
+  "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -21,7 +21,9 @@
     "start": "node dist/main.js",
     "doctor": "node scripts/doctor.mjs",
     "start:offline": "node tests/fixtures/offline.mjs",
-    "test:codex": "node scripts/codex-smoke.mjs"
+    "test:codex": "node scripts/codex-smoke.mjs",
+    "pack:release": "node scripts/pack.mjs",
+    "test:package": "node scripts/test-package.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
@@ -35,5 +37,13 @@
     "@jackwener/browsermcp": "0.0.44",
     "@modelcontextprotocol/sdk": "1.29.0",
     "zod": "4.6.5"
+  },
+  "description": "Read-only BrowserMCP adapters over stdio with isolated ego-lite task pages",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zerone-agents/ego-browser-mcp.git"
+  },
+  "bin": {
+    "ego-browser-mcp": "dist/main.js"
   }
 }
