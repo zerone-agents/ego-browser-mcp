@@ -22,7 +22,8 @@ const html = `<!doctype html><title>Package settings</title>
   <button form="settings" formaction="https://example.invalid/save">Offsite</button>
   <button form="settings" formtarget="_blank">Popup</button>
   <button form="settings" onclick="document.querySelector('h2').textContent='Saved'">Save</button></section>
-  <h2>Review settings</h2>`
+  <h2>Review settings</h2>
+  <h2>扫码登录设置</h2><h2>扫码登录通知</h2><h2>Sign in with Google is enabled</h2>`
 it('reviews an isolated npm publishing form across browser calls without submitting', async () => {
   let closed = false
   let manual = false
@@ -118,8 +119,10 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     let start = await call('open', { url: origin + '/', title: 'npm 发布配置' }, interactive ? null : 'login')
     if (!interactive) {
       await call('snapshot', {}, 'paused')
-      nextHeading = 'Enter your 2FA code'
-      await call('resume', {}, 'verification')
+      for (const prompt of ['Enter your 2FA code', 'Enter your two-factor authentication code']) {
+        nextHeading = prompt
+        await call('resume', {}, 'verification')
+      }
       nextHeading = 'Review settings'
       start = await call('resume')
       nextHeading = 'Please complete the CAPTCHA'

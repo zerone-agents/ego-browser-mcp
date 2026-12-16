@@ -274,27 +274,36 @@ it.each([
 })
 
 it.each([
-  ['请扫码登录', 'login'],
-  ['登录以继续', 'login'],
-  ['Sign in with Google', 'login'],
-  ['Log in with your organization', 'login'],
-  ['Enter your 2FA code', 'verification'],
-  ['Enter your one-time password', 'verification'],
-  ['Please complete the CAPTCHA', 'verification'],
-  ['Solve the captcha to continue', 'verification'],
-  ['Enter your MFA code', 'verification'],
-])('blocks a standalone heading "%s" even without password or OTP fields', (innerText, blocked) => {
+  ['请扫码登录', 'login', '扫码登录设置'],
+  ['扫码登录', 'login', '扫码登录通知'],
+  ['登录以继续', 'login', '登录通知'],
+  ['Sign in with Google', 'login', 'Sign in with Google is enabled'],
+  ['Sign in with Google to manage settings', 'login', 'Sign in with Google is enabled for this account'],
+  ['Log in with your organization', 'login', 'Log in with your organization is disabled'],
+  ['Enter your 2FA code', 'verification', '2FA settings'],
+  ['Enter your two-factor authentication code', 'verification', 'Two-factor authentication settings'],
+  ['Provide the two-step verification code', 'verification', 'Two-step verification is enabled'],
+  ['Enter your one-time password', 'verification', 'One-time password settings'],
+  ['Please complete the CAPTCHA', 'verification', 'Require CAPTCHA for login'],
+  ['Solve the captcha to continue', 'verification', 'CAPTCHA settings'],
+  ['Enter your MFA code', 'verification', 'MFA notifications'],
+])('blocks "%s" as %s but permits "%s" on the same page', (active, blocked, inactive) => {
   const { inspect, field, save, prompts, settings } = fixture()
   settings.title = 'Account'
+  const heading = Object.assign(new Element(), { tagName: 'H2', innerText: inactive })
+  prompts.push(heading)
+  expect(inspect({ action: 'guard' })).toEqual({ applied: true })
   const snapshot = inspect().items
   const button = snapshot?.[2]?.ref
   const input = snapshot?.[1]?.ref
   if (!button || !input) throw Error('missing references')
-  prompts.push(Object.assign(new Element(), { tagName: 'H2', innerText }))
+  heading.innerText = active
   expect(inspect({ action: 'guard' })).toEqual({ blocked })
   expect(inspect()).toEqual({ blocked })
   expect(inspect({ action: 'click', ref: button })).toEqual({ blocked })
   expect(inspect({ action: 'fill', ref: input, value: 'changed' })).toEqual({ blocked })
   expect(save.click).not.toHaveBeenCalled()
   expect(field.value).toBe('')
+  heading.innerText = inactive
+  expect(inspect().items?.[2]?.ref).toBeDefined()
 })

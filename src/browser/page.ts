@@ -34,20 +34,37 @@ export function inspectPage(
   const loginTitle = /^(?:sign[ -]?in|log[ -]?in|登录)(?:$|\s+[|–—-]\s+)/i
   // Match instructions as a verb and its object, rather than treating every
   // mention of a provider, code or CAPTCHA as an active challenge.
+  const factor = /(?:two|multi)[ -]?(?:factor|step)(?: authentication| verification)?/
+  const codeKind = `(?:${factor.source}|verification|authentication|authenticator|security|login|2fa|mfa|one[ -]?time)`
+  const codeRequest = new RegExp(
+    String.raw`\b(?:enter|provide|type) (?:the |your |a )?(?:\d+[ -]digit )?(?:(?:${codeKind} )?(?:code|passcode|otp)|one[ -]time password)\b`,
+    'i',
+  )
+  const codeLabel = new RegExp(
+    String.raw`^(?:${codeKind}[ -]?(?:code|password)|otp|(?:短信|动态|手机|邮箱)?验证码|动态口令)[\s:：*]*$`,
+    'i',
+  )
   const challengeRequests = [
+    codeRequest,
     /(?:verification|authentication|2fa|mfa) (?:is )?required|verify (?:your|that you)|access denied|too many requests/i,
-    /(?:enter|provide|type) (?:the |your |a )?(?:\d+[ -]digit )?(?:(?:verification|authentication|authenticator|security|login|2fa|mfa|two[ -]factor|one[ -]time) )?(?:code|passcode|otp)\b|(?:enter|provide|type) (?:the |your |a )?one[ -]time password\b/i,
     /^(?:please |you must )?(?:complete|solve|pass) (?:the |this |a )?captcha\b/i,
     /访问受限|请求过于频繁|^(?:请|需要|必须)?(?:先)?(?:完成|输入|进行|通过).{0,12}(?:验证码|验证|动态口令|动态密码)/,
   ]
   const loginRequests = [
     /^(?:please )?enter your password\b/i,
-    /(?:sign[ -]?in|log[ -]?in) (?:is )?required|^please (?:sign[ -]?in|log[ -]?in)\b|^(?:sign[ -]?in|log[ -]?in) (?:to|with|using|via)\b/i,
-    /^(?:请|需要|必须)(?:先|重新)?(?:扫码|扫描二维码)?登录|^扫码登录|^登录(?:以|后)(?:继续|才可)/,
+    /(?:sign[ -]?in|log[ -]?in) (?:is )?required|^please (?:sign[ -]?in|log[ -]?in)\b|^(?:sign[ -]?in|log[ -]?in) to\b/i,
+    /^(?:请|需要|必须)(?:先|重新)?(?:扫码|扫描二维码)?登录|^登录(?:以|后)(?:继续|才可)/,
+    /^(?:扫码|扫描二维码)登录(?:$|[，。！：]|(?:以|后)?继续)/,
   ]
-  const matchesRequest = (text: string, patterns: RegExp[]) => patterns.some((pattern) => pattern.test(text))
-  const codeLabel =
-    /^(?:(?:authentication|authenticator|security|verification|login|one[ -]?time|2fa|mfa)[ -]?(?:code|password)|otp|(?:短信|动态|手机|邮箱)?验证码|动态口令)[\s:：*]*$/i
+  // A provider name has no fixed length. Qualify only that instruction with
+  // a status check, so a setting never suppresses a separate live challenge.
+  const providerLogin = /^(?:sign[ -]?in|log[ -]?in) (?:with|using|via)\s+\S/i
+  const providerState =
+    /\b(?:is|was|has been) (?:already )?(?:enabled|disabled|configured|connected|disconnected)\b|\b(?:settings|notifications|preferences)[.!]?$/i
+  const loginRequested = (text: string) =>
+    loginRequests.some((pattern) => pattern.test(text)) ||
+    (providerLogin.test(text) &&
+      (/\bto (?:continue|access|manage|change)\b/i.test(text) || !providerState.test(text)))
   const prompts = document.querySelectorAll<HTMLElement>(
     'h1,h2,h3,h4,h5,h6,[role=heading],[role=dialog],legend,label,form p,[role=alert],input[placeholder],input[aria-label]',
   )
@@ -71,7 +88,7 @@ export function inspectPage(
   if (
     codeField ||
     headings.some((text) => challengeTitle.test(text) || codeLabel.test(text)) ||
-    messages.some((text) => matchesRequest(text, challengeRequests)) ||
+    messages.some((text) => challengeRequests.some((pattern) => pattern.test(text))) ||
     shown('iframe[src*="captcha"],[id*="captcha"]') ||
     shown(
       'input:is([autocomplete="one-time-code"],[name*="otp" i],[name*="2fa" i]):not([type=checkbox],[type=radio],[type=button],[type=submit])',
@@ -81,7 +98,7 @@ export function inspectPage(
     return { blocked: 'verification' }
   if (
     headings.some((text) => loginTitle.test(text)) ||
-    messages.some((text) => matchesRequest(text, loginRequests)) ||
+    messages.some(loginRequested) ||
     status === 401 ||
     shown('input[type=password]')
   )
