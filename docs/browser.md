@@ -1,6 +1,6 @@
 # 通用浏览器会话
 
-[Issue #4](https://github.com/zerone-agents/ego-browser-mcp/issues/4) 适用于没有 BrowserMCP Adapter 的站点。当前从源码构建，已发布的 0.1.1 仅支持站点查询。
+[Issue #4](https://github.com/zerone-agents/ego-browser-mcp/issues/4) 适用于没有 BrowserMCP Adapter 的站点。从 0.2.0 起可使用 npm 包或源码构建。
 
 ## 客户端配置
 
