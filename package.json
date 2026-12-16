@@ -1,6 +1,6 @@
 {
   "name": "@zerone-agents/ego-browser-mcp",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -38,7 +38,7 @@
     "@modelcontextprotocol/sdk": "1.29.0",
     "zod": "4.6.5"
   },
-  "description": "Read-only BrowserMCP adapters over stdio with isolated ego-lite task pages",
+  "description": "MCP server for read-only BrowserMCP adapters and separately authorized ego-lite browser sessions",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zerone-agents/ego-browser-mcp.git"

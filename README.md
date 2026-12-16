@@ -19,9 +19,9 @@
 5. 验证 MCP 初始化和工具列表，核对授权是否一致。最后告诉我安装版本、配置和 Skill 路径、验证结果，以及是否需要重启客户端。无法完成的步骤请说明原因。
 ```
 
-## 通用浏览器操作（源码版）
+## 通用浏览器操作（0.2.0 起）
 
-没有站点 Adapter 时，可单独授权一个 HTTPS 来源，使用 `browser.*` 在多个调用之间保留页面。默认关闭，已有站点授权不受影响。点击、填写和接管恢复要求客户端向用户征询。参见[客户端配置、npm 设置样例与接管流程](docs/browser.md)。已发布的 0.1.1 不含此功能。
+没有站点 Adapter 时，可单独授权一个 HTTPS 来源，使用 `browser.*` 在多个调用之间保留页面。默认关闭，已有站点授权不受影响。点击、填写和接管恢复要求客户端向用户征询。参见[客户端配置、npm 设置样例与接管流程](docs/browser.md)。
 
 ## 快速开始
 
@@ -79,7 +79,7 @@ codex mcp get ego
 **本地 tgz**　从 [GitHub Releases](https://github.com/zerone-agents/ego-browser-mcp/releases) 下载所需版本，或在源码目录执行 `pnpm pack:release` 生成安装包。在准备长期保留的安装目录中执行以下命令，将示例路径替换为实际文件路径。
 
 ```sh
-npm install /absolute/path/to/zerone-agents-ego-browser-mcp-0.1.1.tgz
+npm install /absolute/path/to/zerone-agents-ego-browser-mcp-0.2.0.tgz
 ./node_modules/.bin/ego-browser-mcp --version
 ./node_modules/.bin/ego-browser-mcp --skill-path
 ```
@@ -93,7 +93,7 @@ npm install /absolute/path/to/zerone-agents-ego-browser-mcp-0.1.1.tgz
   "mcpServers": {
     "ego": {
       "command": "npx",
-      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.1.1"],
+      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.2.0"],
       "env": { "EGO_ADAPTER_GRANTS": "bilibili.search,bilibili.video" }
     }
   }
@@ -116,7 +116,7 @@ if [ -f "$skill_src/SKILL.md" ] && [ ! -e "$skills_dir/ego-browser-mcp" ]; then
 fi
 ```
 
-使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.1.1.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改授权。
+使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.2.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改授权。
 
 ## Adapter 发现和复用
 
