@@ -1,9 +1,5 @@
-const allowedCommands = new Set([
-  'bilibili.search',
-  'bilibili.video',
-  'bilibili.ranking',
-])
+import { catalog } from '../../adapters/catalog.js'
 
 export function canUseCommand(command: string, grants: ReadonlySet<string>): boolean {
-  return allowedCommands.has(command) && grants.has(command)
+  return catalog.has(command) && grants.has(command)
 }

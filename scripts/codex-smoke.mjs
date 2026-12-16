@@ -10,7 +10,7 @@ const entry = resolve(live ? 'dist/main.js' : 'tests/fixtures/offline.mjs')
 const home = await mkdtemp(resolve(tmpdir(), 'codex-ego-'))
 const config = { command: process.execPath, args: [entry], env: {
   ...(live ? {} : { EGO_TEST_CRASH: '1' }),
-  EGO_GRANTS: 'bilibili.search,bilibili.video,bilibili.ranking',
+  EGO_GRANTS: 'bilibili.search,bilibili.video,bilibili.ranking,reddit.search',
   EGO_BIN: process.env.EGO_BIN || 'ego-browser',
 } }
 const child = spawn('codex', ['app-server'], { env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe','pipe','inherit'] })
@@ -32,7 +32,7 @@ async function connect() {
   const { data } = await call('mcpServerStatus/list', { threadId: thread.id, serverName: 'ego' })
   const names = Object.keys(data.find(s => s.name === 'ego')?.tools ?? {})
   console.log(names)
-  assert.deepEqual(names.sort(), ['bilibili.ranking', 'bilibili.search', 'bilibili.video'])
+  assert.deepEqual(names.sort(), ['bilibili.ranking', 'bilibili.search', 'bilibili.video', 'reddit.search'])
   return query => call('mcpServer/tool/call', {
     threadId: thread.id, server: 'ego', tool: 'bilibili.search', arguments: { query },
   })

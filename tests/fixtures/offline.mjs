@@ -3,7 +3,7 @@ import { createServer } from '../../dist/mcp/server.js'
 import { browserRuntime } from '../../dist/backend/runtime.js'
 import { sample } from './sample.mjs'
 
-const grants = new Set(['bilibili.search', 'bilibili.video', 'bilibili.ranking'])
+const grants = new Set(['bilibili.search', 'bilibili.video', 'bilibili.ranking', 'reddit.search'])
 const server = createServer(() => grants, async task => {
   task.own('fixture', async () => console.error('released', task.id))
   return browserRuntime(task, async url => {

@@ -1,23 +1,8 @@
 import { z } from 'zod'
 import { Failure } from '../core/cancellation/deadline.js'
+import type { Args, Query, Report, Site } from './types.js'
 
-export const bv = z.string().regex(/^BV[0-9a-zA-Z]{10}$/)
-const limit = z.int().min(1).max(20).optional()
-export const schemas = {
-  'bilibili.search': z.strictObject({
-    query: z.string().trim().min(1).max(100),
-    compare: z.boolean().optional().describe('Read details of the first two valid videos (default true, requires bilibili.video)'),
-  }),
-  'bilibili.video': z.strictObject({
-    bvid: bv, page: z.int().positive().optional(),
-    mode: z.enum(['adapter', 'public_page']).optional().describe('Explicit read-only fallback for public video metadata'),
-  }),
-  'bilibili.ranking': z.strictObject({ limit }),
-}
-export type Command = keyof typeof schemas
-export type Request = { [K in Command]: { name: K, args: z.infer<typeof schemas[K]> } }[Command]
-export type Query = (name: Command, args: Record<string, unknown>) => Promise<unknown>
-
+const bv = z.string().regex(/^BV[0-9a-zA-Z]{10}$/)
 const row = z.object({
   bvid: z.unknown().optional(), title: z.unknown().optional(), author: z.unknown().optional(),
   parts: z.unknown().optional(), duration_s: z.unknown().optional(), cid: z.unknown().optional(), page: z.unknown().optional(),
@@ -33,21 +18,11 @@ function positive(value: unknown) {
 function label(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
-export function videoUrl(id: string, page?: number) {
+function videoUrl(id: string, page?: number) {
   return 'https://www.bilibili.com/video/' + id + (page ? '?p=' + page : '')
 }
 
-export function report() {
-  return {
-    data: [] as Record<string, unknown>[],
-    sources: [] as string[],
-    path: [] as string[],
-    gaps: [] as string[],
-  }
-}
-export type Report = ReturnType<typeof report>
-
-export async function execute(request: Request, read: Query, out: Report) {
+async function execute(command: string, args: Args, read: Query, out: Report) {
   function append(data: Record<string, unknown>, source: string) {
     out.sources.push(source)
     out.data.push({ ...data, source })
@@ -66,19 +41,19 @@ export async function execute(request: Request, read: Query, out: Report) {
       ...(page && { page, cid: positive(video.cid) }),
     }, videoUrl(bvid, page))
   }
-  if (request.name === 'bilibili.video') {
-    const { bvid, page, mode } = request.args
-    return detail(bvid, page, mode)
+  if (command === 'video') {
+    return detail(bv.parse(args.bvid), z.number().optional().parse(args.page), z.string().optional().parse(args.mode))
   }
-  const search = request.name === 'bilibili.search'
-  const compare = search && request.args.compare !== false
-  out.path.push(request.name)
+  const name = 'bilibili.' + command
+  const search = command === 'search'
+  const compare = search && args.compare !== false
+  out.path.push(name)
   out.sources.push(search
-    ? 'https://search.bilibili.com/all?keyword=' + encodeURIComponent(request.args.query)
+    ? 'https://search.bilibili.com/all?keyword=' + encodeURIComponent(String(args.query))
     : 'https://www.bilibili.com/v/popular/rank/all')
-  const list = rows(await read(request.name, search
-    ? { query: request.args.query, limit: 20 }
-    : { limit: request.args.limit ?? 20 }))
+  const list = rows(await read(name, search
+    ? { query: args.query, limit: 20 }
+    : { limit: args.limit ?? 20 }))
   const seen = new Set<string>()
   for (const item of list) {
     const id = bv.safeParse(item.bvid).data
@@ -98,4 +73,85 @@ export async function execute(request: Request, read: Query, out: Report) {
   }
   if (compare && out.data.length < 2) out.gaps.push('仅找到 ' + out.data.length + ' 条有效视频，不足两条')
   if (!out.data.length) throw new Failure('no_results')
+}
+
+function checkAccess(code: unknown, message: unknown) {
+  if (code === -101 || code === 401 || /登录|login/i.test(String(message))) throw new Failure('login')
+  if ([-352, -412, 412, 429].includes(Number(code)) || /验证|captcha|风控/i.test(String(message))) throw new Failure('verification')
+  if ([-111, -403, -400, 403].includes(Number(code)) || /权限|forbidden|permission/i.test(String(message))) throw new Failure('permission_denied')
+}
+
+const videoMetadata = z.object({
+  videos: z.unknown().optional(),
+  duration: z.unknown().optional(),
+  pages: z.array(z.object({ page: z.number(), duration: z.unknown().optional() })).nullish(),
+})
+const envelope = z.object({ code: z.number(), message: z.unknown().optional(), data: z.unknown().optional() })
+
+export const bilibili: Site = {
+  domain: 'bilibili.com',
+  origin: 'https://www.bilibili.com',
+  api: 'https://api.bilibili.com',
+  routes: {
+    search: /^\/x\/web-interface\/(nav|wbi\/search\/type)$/,
+    ranking: /^\/x\/web-interface\/ranking\/v2$/,
+    video: /^\/x\/web-interface\/view$/,
+  },
+  customize(command, shape) {
+    if (command === 'search') {
+      // This workflow always searches the first page of videos.
+      delete shape.type
+      delete shape.page
+      delete shape.limit
+      shape.compare = z.boolean().optional().describe('Read the first two valid videos (default true, requires bilibili.video)')
+      return 'Search public videos. Set compare=false for search only.'
+    }
+    if (command === 'video') {
+      shape.bvid = bv.describe('BV identifier only')
+      shape.mode = z.enum(['adapter', 'public_page']).optional().describe('Explicit public page fallback')
+      return 'Read a public BV video or one part including its CID.'
+    }
+    shape.limit = z.int().min(1).max(20).optional()
+    return undefined
+  },
+  requires: (command, args) => command === 'search' && args.compare !== false ? ['bilibili.video'] : [],
+  execute,
+  inspect(url, body) {
+    const parsed = envelope.safeParse(body)
+    if (!parsed.success) throw new Failure('invalid_response')
+    const { code, data, message } = parsed.data
+    // Anonymous nav still supplies the public WBI keys.
+    if (url.pathname.endsWith('/nav') && code === -101 && z.object({ wbi_img: z.object({}) }).safeParse(data).success) return
+    if (code !== 0) {
+      checkAccess(code, message)
+      throw new Failure(code === -404 ? 'no_results' : 'execution_failed')
+    }
+    if (url.pathname.endsWith('/view') && !videoMetadata.safeParse(data).success) throw new Failure('invalid_response')
+  },
+  normalize(command, args, rows, body) {
+    if (command !== 'video') return rows
+    // Ignore upstream's fallback to one part or the full duration for missing values.
+    const view = videoMetadata.parse(envelope.parse(body).data)
+    const seconds = args.page ? view.pages?.find(p => p.page === args.page)?.duration : view.duration
+    return rows.map(item => ({ ...z.looseObject({}).parse(item), parts: view.videos, duration_s: seconds }))
+  },
+  guard: `
+  else if (await page.evaluate(() => /安全验证|人机验证|验证码/.test(document.title) ||
+    !!document.querySelector('.geetest_panel_show'))) emit({status:412});
+  else if (await page.evaluate(() => /请先登录/.test(document.title) ||
+    !!document.querySelector('.bili-mini-login'))) emit({status:401});
+  `,
+  fallback(command, args) {
+    if (command !== 'video' || args.mode !== 'public_page') return
+    const url = videoUrl(bv.parse(args.bvid), Number(args.page))
+    const script = `
+          emit({status:200,body:await page.evaluate(p => {
+            const d=window.__INITIAL_STATE__?.videoData;
+            if (!d) return [];
+            const part=d.pages?.find(x=>x.page===p);
+            return [{bvid:d.bvid,author:d.owner?.name,title:p?part?.part:d.title,
+              duration_s:p?part?.duration:d.duration,parts:d.videos,page:part?.page,cid:part?.cid}];
+          },` + JSON.stringify(args.page ?? null) + ')})'
+    return { url, script }
+  },
 }

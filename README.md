@@ -12,17 +12,24 @@
 pnpm install --frozen-lockfile
 pnpm build
 pnpm doctor
-EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking node dist/main.js
+EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking,reddit.search node dist/main.js
 ```
 
 最后一行等待 MCP 客户端输入。未配置授权时工具列表为空。仅测试协议和样本时，可将客户端启动命令改为 `node tests/fixtures/offline.mjs`，无需浏览器。该入口使用固定的测试授权，仅供本地验收。
+
+## Adapter 发现和复用
+
+启动时从 BrowserMCP 内置 manifest 读取站点、命令、读写类型和参数。服务对照已审核的只读 GET 路径筛选可执行的命令，再按客户端授权返回工具。使用 `pnpm doctor` 查看已安装的站点数、命令数和授权前的候选列表。
+
+- `EGO_GRANTS=reddit.search,reddit.hot` 仅开放这两个 Reddit 工具。
+- 原有 B 站授权配置继续生效。接入其他站点时，在 [站点策略](src/adapters/profiles.ts) 中登记允许的域名和命令路径，复用上游 Adapter 和通用列表处理。详细规则见[接入文档](docs/app-251.md#动态发现与权限)。
 
 ## 首个可验收流程
 
 用户要求搜索 B 站的 Python 入门教程，比较前两条有效视频的作者、时长和分集，附来源链接。
 
 1. 客户端按需启动独立 Node 进程，通过 stdio 发现只读工具。
-2. 服务按客户端授权和命令白名单筛选发现结果，执行前再次校验。首期仅验证 `bilibili.search`、`bilibili.video` 和 `bilibili.ranking`。
+2. 服务按客户端授权和命令白名单筛选发现结果，执行前再次校验。此流程使用 `bilibili.search`、`bilibili.video` 和 `bilibili.ranking`。
 3. EgoBackend 为任务管理 TaskSpace 和页面。按搜索顺序跳过无 BV 号记录，逐条读取详情。结果不足两条时说明缺口。
 4. 服务返回结构化数据、来源、执行路径和错误。客户端负责最终展示和用户交互。登录、验证和权限拒绝需要用户介入。
 5. 完成、取消或超时后释放本任务资源，保留用户页面。原型中的任意 JS 和通用点击不对客户端开放。
@@ -31,7 +38,7 @@ EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking node dist/main.js
 
 本项目负责 MCP 协议、BrowserMCP 版本兼容、EgoBackend、任务隔离与清理、受限工具和跨客户端测试。[Zerone App #251](https://github.com/zerone-agents/zerone-app/issues/251) 负责 App 设置、依赖检测、授权与接管界面、SDK 接入及端到端验收。
 
-当前接入 [BrowserMCP](https://github.com/jackwener/BrowserMCP) 与 [ego-lite](https://github.com/citrolabs/ego-lite)。OpenCLI 作为后续适配器来源。上游 0.0.44 仅正式导出 adapter-sdk，内部 Runtime 的兼容处理集中在 [runtime.ts](src/backend/runtime.ts)。
+当前接入 [BrowserMCP](https://github.com/jackwener/BrowserMCP) 与 [ego-lite](https://github.com/citrolabs/ego-lite)。OpenCLI 作为后续适配器来源。上游 0.0.44 仅正式导出 adapter-sdk，版本检测和内部模块定位集中在 [upstream.ts](src/backend/upstream.ts)。
 
 ## 本地开发
 

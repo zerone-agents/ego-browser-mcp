@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { browserRuntime, checkAccess, checkRead, loadRuntime } from '../../src/backend/runtime.js'
+import { browserRuntime, checkRead } from '../../src/backend/runtime.js'
+import { loadRuntime } from '../../src/backend/upstream.js'
+import { resolveTool } from '../../src/adapters/catalog.js'
 import { ego, egoBackend } from '../../src/backend/ego.js'
 import { runTask } from '../../src/core/tasks/task.js'
 
@@ -12,14 +14,12 @@ const signal = new AbortController().signal
 afterEach(() => { vi.unstubAllEnvs() })
 
 it('limits the Runtime to four GET endpoints', async () => {
-  checkRead(url)
-  expect(() => checkRead('https://example.com')).toThrow()
-  expect(() => checkRead(url + 's')).toThrow()
-  expect(() => checkRead(url, { method: 'POST' })).toThrow()
-  expect(() => checkRead(url, { method: 'GET', body: {} })).toThrow()
-  expect(() => checkAccess(403, '')).toThrow('permission_denied')
-  expect(() => checkAccess(-101, '')).toThrow('login')
-  expect(() => checkAccess(200, 'captcha')).toThrow('verification')
+  const tool = resolveTool(video)
+  checkRead(tool, url)
+  expect(() => checkRead(tool, 'https://example.com')).toThrow()
+  expect(() => checkRead(tool, url + 's')).toThrow()
+  expect(() => checkRead(tool, url, { method: 'POST' })).toThrow()
+  expect(() => checkRead(tool, url, { method: 'GET', body: {} })).toThrow()
   await expect(loadRuntime(new URL('file:///nonexistent/'))).rejects.toThrow('incompatible_runtime')
 })
 
@@ -60,7 +60,7 @@ it('runs pinned search, ranking and video adapters and preserves absent part fie
 
 it.each([
   [null, 'invalid_response'], [{ code: -404 }, 'no_results'], [{ code: -500 }, 'execution_failed'],
-  [{ code: -352 }, 'verification'], [{ code: 0, data: null }, 'invalid_response'],
+  [{ code: -352 }, 'verification'], [{ code: -101 }, 'login'], [{ code: -403 }, 'permission_denied'], [{ code: 0, data: null }, 'invalid_response'],
   [{ code: 0, data: { bvid, pages: [] } }, 'execution_failed'],
 ] as const)('classifies upstream %j', async (body, code) => {
   const result = await runTask(signal, 5000, async task => {
@@ -117,4 +117,42 @@ it('releases the space if browser handoff fails, preserving the challenge', asyn
   expect(result).toMatchObject({ error: { code: 'verification' }, residual: [] })
   expect(result.handoffSpaceId).toBeUndefined()
   expect(run.mock.calls[3]?.[0]).toContain('finish')
+})
+
+it.each([
+  ['frontpage', '/r/all.json'], ['popular', '/r/popular.json'], ['hot', '/hot.json'],
+  ['search', '/r/test/search.json'], ['subreddit', '/r/test/new.json'],
+])('executes built-in reddit.%s through the GET-only page backend', async (command, path) => {
+  const run = vi.fn<typeof ego>()
+    .mockResolvedValueOnce(8)
+    .mockResolvedValueOnce({ status: 200 })
+    .mockResolvedValueOnce({ status: 200, body: { data: {
+      after: 't3_next', children: [{ kind: 't3', data: { title: 'Test', permalink: '/r/test/comments/1/' } }],
+    } } })
+    .mockResolvedValueOnce(true)
+  const result = await runTask(signal, 5000, async task => {
+    const read = await egoBackend(task, run)
+    const name = 'reddit.' + command
+    const params = command === 'search' ? { query: 'test', subreddit: 'test' }
+      : command === 'subreddit' ? { subreddit: 'test', sort: 'new' } : {}
+    return read(name, resolveTool(name).schema.parse(params))
+  })
+  expect(result).toMatchObject({ value: { rows: [{ title: 'Test', permalink: 'https://www.reddit.com/r/test/comments/1/' }], nextCursor: 't3_next' } })
+  expect(run.mock.calls[1]?.[0]).toContain('https://www.reddit.com/')
+  expect(run.mock.calls[2]?.[0]).toContain('https://www.reddit.com' + path + '?')
+})
+
+it.each([[{ data: { children: [] } }, 'no_results'], [{ error: 403 }, 'login']] as const)(
+  'maps adapter errors for %j', async (body, code) => {
+    const result = await runTask(signal, 5000, async task => {
+      const read = await browserRuntime(task, async () => body)
+      return read('reddit.hot', {})
+    })
+    expect(result).toMatchObject({ error: { code } })
+  })
+
+it('denies cross-site and cross-command URLs even on trusted domains', () => {
+  expect(() => checkRead(resolveTool('reddit.hot'), url)).toThrow('permission_denied')
+  expect(() => checkRead(resolveTool('bilibili.search'), url)).toThrow('permission_denied')
+  expect(() => resolveTool('reddit.save')).toThrow('unknown_tool')
 })

@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { expect, it, vi } from 'vitest'
 import { createServer } from '../../src/mcp/server.js'
-import type { Query } from '../../src/adapters/bilibili.js'
+import type { Query } from '../../src/adapters/types.js'
 import { Failure } from '../../src/core/cancellation/deadline.js'
 
 const a = 'BV1Jgf6YvE8e'
@@ -91,4 +91,43 @@ it('distinguishes empty lists, malformed responses, ranking and missing video', 
   expect(await call(ranking, {})).toMatchObject({ code: 'invalid_response' })
   expect(await call(ranking, { limit: 1 })).toMatchObject({ data: [{ bvid: a }], path: [ranking] })
   expect(await call(video, { bvid: a })).toMatchObject({ code: 'no_results' })
+})
+
+it('derives Reddit descriptions, defaults and enum validation from the installed adapters', async () => {
+  const name = 'reddit.search'
+  const read = vi.fn<Query>().mockResolvedValue({
+    rows: [{ title: 'Hello', permalink: 'https://www.reddit.com/r/test/comments/a/' }],
+    nextCursor: 't3_a',
+  })
+  const { call, client, open, grants } = await setup(read,
+    new Set([name, 'reddit.reply', 'reddit.saved', 'discord.goto', 'gmail.inbox', 'bilibili.download']))
+  expect((await client.listTools()).tools).toMatchObject([{
+    name, description: 'Search Reddit posts (optionally within a subreddit).',
+    inputSchema: { required: ['query'], additionalProperties: false, properties: {
+      sort: { enum: ['relevance','hot','top','new','comments'], default: 'relevance' },
+      limit: { type: 'integer', default: 25 },
+    } },
+  }])
+  for (const args of [{}, { query: 'x', sort: 'bad' }, { query: 'x', limit: 101 },
+    { query: 'x', subreddit: '../me' }, { query: 'x', url: 'https://example.com' }]) {
+    expect(await call(name, args)).toMatchObject({ code: 'invalid_arguments' })
+  }
+  for (const other of [...grants].slice(1)) expect(await call(other, {})).toMatchObject({ code: 'unknown_tool' })
+  expect(open).not.toHaveBeenCalled()
+  expect(await call(name, query)).toMatchObject({ status: 'ok', path: [name], nextCursor: 't3_a',
+    sources: ['https://www.reddit.com/r/test/comments/a/'], data: [{ title: 'Hello' }] })
+  expect(read).toHaveBeenCalledWith(name, { ...query, sort: 'relevance', limit: 25 })
+  grants.clear()
+  expect(await call(name, query)).toMatchObject({ code: 'permission_denied' })
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it('rejects malformed listings and keeps only same-origin sources', async () => {
+  const name = 'reddit.hot'
+  const read = vi.fn<Query>().mockResolvedValueOnce(null).mockResolvedValueOnce([])
+    .mockResolvedValueOnce([{ title: 'hello', url: 'https://www.reddit.com.example.com/' }])
+  const { call } = await setup(read, new Set([name]))
+  expect(await call(name, {})).toMatchObject({ code: 'invalid_response' })
+  expect(await call(name, {})).toMatchObject({ code: 'no_results' })
+  expect(await call(name, {})).toMatchObject({ status: 'ok', sources: [] })
 })

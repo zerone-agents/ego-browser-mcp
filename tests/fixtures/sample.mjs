@@ -1,6 +1,11 @@
 export const ids = ['BV1Jgf6YvE8e', 'BV1rpWjevEip', 'BV1234567890']
 export function sample(url) {
-  const { pathname, searchParams } = new URL(url)
+  const { origin, pathname, searchParams } = new URL(url)
+  if (origin === 'https://www.reddit.com') return {
+    data: { after: 't3_example', children: [{ kind: 't3', data: {
+      title: 'Fixture', author: 'Alice', permalink: '/r/test/comments/example/',
+    } }] },
+  }
   const result = [{}, ...ids.map(bvid => ({ bvid, author: 'Sample', title: 'Python' }))]
   const bvid = searchParams.get('bvid')
   const data = pathname.endsWith('/nav') ? { wbi_img: { img_url: 'a', sub_url: 'b' } }

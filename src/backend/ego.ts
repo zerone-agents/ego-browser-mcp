@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { videoUrl } from '../adapters/bilibili.js'
-import type { Query } from '../adapters/bilibili.js'
+import { resolveTool } from '../adapters/catalog.js'
+import type { Query } from '../adapters/types.js'
 import { Failure } from '../core/cancellation/deadline.js'
 import type { Task } from '../core/tasks/task.js'
-import { browserRuntime, checkAccess } from './runtime.js'
+import { browserRuntime } from './runtime.js'
 
 export async function ego(script: string, timeout: number, signal?: AbortSignal): Promise<unknown> {
   try {
@@ -20,14 +20,6 @@ export async function ego(script: string, timeout: number, signal?: AbortSignal)
 }
 
 const emit = 'const emit = value => console.log("MCP=" + JSON.stringify(value));'
-const guard = `
-  if (new URL(await page.url()).origin !== 'https://www.bilibili.com') emit({status:403});
-  else if (await page.evaluate(() => /安全验证|人机验证|验证码/.test(document.title) ||
-    !!document.querySelector('.geetest_panel_show'))) emit({status:412});
-  else if (await page.evaluate(() => /请先登录/.test(document.title) ||
-    !!document.querySelector('.bili-mini-login'))) emit({status:401});
-  else
-`
 const response = z.object({ status: z.number(), body: z.unknown().optional() })
 
 export async function egoBackend(task: Task, run = ego): Promise<Query> {
@@ -47,33 +39,33 @@ export async function egoBackend(task: Task, run = ego): Promise<Query> {
   async function read(script: string) {
     const raw = await run(prefix + script, task.remaining(), task.signal)
     const { status, body } = response.parse(raw)
-    checkAccess(status, '')
+    if (status === 401) throw new Failure('login')
+    if (status === 403) throw new Failure('permission_denied')
+    if ([412, 429].includes(status)) throw new Failure('verification')
     if (status !== 200) throw new Failure('execution_failed')
     return body
   }
   let adapter: Query | undefined
-  return async (command, { mode, ...args }) => {
+  let origin: string | undefined
+  return async (name, args) => {
+    const { profile, command } = resolveTool(name)
+    const guard = 'if(new URL(await page.url()).origin !== ' + JSON.stringify(profile.origin) +
+      ') emit({status:403});' + (profile.guard ?? '') + ' else '
+    const navigate = (url: string) => 'await page.goto(' + JSON.stringify(url) + ');' + guard
     try {
-      if (mode === 'public_page') {
-        const url = videoUrl(String(args.bvid), Number(args.page))
-        return await read('await page.goto(' + JSON.stringify(url) + ');' + guard + `
-          emit({status:200,body:await page.evaluate(p => {
-            const d=window.__INITIAL_STATE__?.videoData;
-            if (!d) return [];
-            const part=d.pages?.find(x=>x.page===p);
-            return [{bvid:d.bvid,author:d.owner?.name,title:p?part?.part:d.title,
-              duration_s:p?part?.duration:d.duration,parts:d.videos,page:part?.page,cid:part?.cid}];
-          },` + JSON.stringify(args.page ?? null) + ')})')
-      }
+      const fallback = profile.fallback?.(command, args)
+      if (fallback) return await read(navigate(fallback.url) + fallback.script)
+      if (origin && origin !== profile.origin) throw new Failure('permission_denied')
       if (!adapter) {
-        await read('await page.goto("https://www.bilibili.com/");' + guard + 'emit({status:200})')
+        origin = profile.origin
+        await read(navigate(origin + '/') + 'emit({status:200})')
         adapter = await browserRuntime(task, url => read(guard + `
           emit(await page.evaluate(async ({url,ms}) => {
             const r=await fetch(url,{credentials:"include",redirect:"error",signal:AbortSignal.timeout(ms)});
             return {status:r.status,body:r.ok?await r.json():null};
           },` + JSON.stringify({ url, ms: task.remaining() }) + '))'))
       }
-      return await adapter(command, args)
+      return await adapter(name, args)
     } catch (error) {
       if (error instanceof Failure && ['verification','permission_denied','login'].includes(error.code)) {
         try {

@@ -46,6 +46,11 @@ it('keeps stdout clean and cancels only the selected request, including on EOF',
   const { child, closed, send, receive, initialize, search, diagnostic } = launch()
   try {
     await initialize()
+    send('tools/call', { name: 'reddit.search', arguments: { query: 'test' } }, 20)
+    expect(await receive(20)).toMatchObject({ result: { structuredContent: {
+      status: 'ok', path: ['reddit.search'], nextCursor: 't3_example',
+      sources: ['https://www.reddit.com/r/test/comments/example/'],
+    } } })
     search(3, 'wait')
     const id = (await diagnostic(/^waiting /)).split(' ')[1]
     search(4, 'Python 入门')
