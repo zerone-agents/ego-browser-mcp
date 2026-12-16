@@ -115,25 +115,32 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     return view.items ?? []
   }
   try {
-    if (!interactive) nextHeading = '请扫码登录'
+    if (!interactive) nextHeading = '扫码登录以验证身份'
     let start = await call('open', { url: origin + '/', title: 'npm 发布配置' }, interactive ? null : 'login')
     if (!interactive) {
       await call('snapshot', {}, 'paused')
+      nextHeading = '扫码登录您的账号'
+      await call('resume', {}, 'login')
       for (const prompt of ['Enter your 2FA code', 'Enter your two-factor authentication code']) {
         nextHeading = prompt
         await call('resume', {}, 'verification')
       }
       nextHeading = 'Review settings'
       start = await call('resume')
-      nextHeading = 'Please complete the CAPTCHA'
-      await call(
-        'click',
-        { ref: start.find((item) => item.name === 'Trusted Publisher')?.ref, impact: 'Show settings' },
-        'verification',
-      )
-      nextHeading = 'Review settings'
-      start = await call('resume')
-      expect(start.some((item) => item.name === 'Repository')).toBe(false)
+      for (const [prompt, reason, restored] of [
+        ['Sign in with Google to view your settings', 'login', 'Sign in with Google settings'],
+        ['Please complete the CAPTCHA', 'verification', 'Review settings'],
+      ] as const) {
+        nextHeading = prompt
+        await call(
+          'click',
+          { ref: start.find((item) => item.name === 'Trusted Publisher')?.ref, impact: 'Show settings' },
+          reason,
+        )
+        nextHeading = restored
+        start = await call('resume')
+        expect(start.some((item) => item.name === 'Repository')).toBe(false)
+      }
     }
     expect(start).toContainEqual({ name: 'Review settings' })
     await call('click', {
@@ -145,7 +152,22 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     if (interactive) {
       console.log('Return control of the Package settings fixture to ego-lite within 3 minutes.')
       await vi.waitFor(() => call('resume'), { timeout: 180000, interval: 2000 })
-    } else await call('resume')
+    } else {
+      const form = await call('resume')
+      nextHeading = 'Sign in with Google to update your preferences'
+      await call(
+        'fill',
+        {
+          ref: form.find((item) => item.name === 'Repository')?.ref,
+          impact: 'Edit local example',
+          value: 'blocked',
+        },
+        'login',
+      )
+      nextHeading = 'Review settings'
+      const restored = await call('resume')
+      expect(restored.find((item) => item.name === 'Repository')?.filled).toBe(false)
+    }
     for (const [name, value] of [
       ['Repository', 'demo'],
       ['Workflow file', 'release.yml'],

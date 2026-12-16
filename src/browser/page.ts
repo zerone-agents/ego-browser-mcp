@@ -54,17 +54,32 @@ export function inspectPage(
     /^(?:please )?enter your password\b/i,
     /(?:sign[ -]?in|log[ -]?in) (?:is )?required|^please (?:sign[ -]?in|log[ -]?in)\b|^(?:sign[ -]?in|log[ -]?in) to\b/i,
     /^(?:请|需要|必须)(?:先|重新)?(?:扫码|扫描二维码)?登录|^登录(?:以|后)(?:继续|才可)/,
-    /^(?:扫码|扫描二维码)登录(?:$|[，。！：]|(?:以|后)?继续)/,
   ]
-  // A provider name has no fixed length. Qualify only that instruction with
-  // a status check, so a setting never suppresses a separate live challenge.
-  const providerLogin = /^(?:sign[ -]?in|log[ -]?in) (?:with|using|via)\s+\S/i
-  const providerState =
-    /\b(?:is|was|has been) (?:already )?(?:enabled|disabled|configured|connected|disconnected)\b|\b(?:settings|notifications|preferences)[.!]?$/i
-  const loginRequested = (text: string) =>
-    loginRequests.some((pattern) => pattern.test(text)) ||
-    (providerLogin.test(text) &&
-      (/\bto (?:continue|access|manage|change)\b/i.test(text) || !providerState.test(text)))
+  const loginRequested = (text: string) => {
+    if (loginRequests.some((pattern) => pattern.test(text))) return true
+
+    // Only the immediate subject of a setting is static. A purpose or account
+    // after the login instruction can itself end in "设置" or "settings".
+    const qr = /^(?:扫码|扫描二维码)登录\s*(.*)$/.exec(text)
+    if (qr) {
+      const suffix = qr[1] ?? ''
+      const setting = /^(?:设置|通知|偏好|选项|状态|记录|历史|管理|功能|方式)+(?:$|[：:。]|已|未)/
+      const state = /^(?:已|未)(?:启用|开启|关闭|禁用|配置|开通)/
+      return !setting.test(suffix) && !state.test(suffix)
+    }
+
+    const provider = /^(?:sign[ -]?in|log[ -]?in) (?:with|using|via)\s+(.+)$/i.exec(text)?.[1]
+    if (!provider) return false
+    // Classify the provider phrase before the purpose clause, never its object.
+    const [subject, purpose] = provider.split(/\s+to\s+/i, 2)
+    if (
+      /\b(?:is|was|has been) (?:already )?(?:enabled|disabled|configured|connected|disconnected)\b/i.test(
+        subject ?? '',
+      )
+    )
+      return false
+    return !!purpose || !/\b(?:settings|notifications|preferences)[.!]?$/i.test(provider)
+  }
   const prompts = document.querySelectorAll<HTMLElement>(
     'h1,h2,h3,h4,h5,h6,[role=heading],[role=dialog],legend,label,form p,[role=alert],input[placeholder],input[aria-label]',
   )
