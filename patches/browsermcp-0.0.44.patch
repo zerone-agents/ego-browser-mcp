@@ -1,0 +1,53 @@
+diff --git a/adapters/bilibili/_shared.js b/adapters/bilibili/_shared.js
+--- a/adapters/bilibili/_shared.js
++++ b/adapters/bilibili/_shared.js
+@@ -1,3 +1,3 @@
+ // Shared helpers for the Bilibili adapters. Files starting with `_` are not commands.
+-import { errors } from '@jackwener/browsermcp/adapter-sdk';
++import { AdapterError, errors } from '@jackwener/browsermcp/adapter-sdk';
+ import { createHash } from 'node:crypto';
+@@ -20,2 +20,7 @@
+   if (res.code !== 0) {
++    // Local compatibility fix: preserve the reason independently of translated text.
++    if (res.code === -352 || res.code === -412) throw new AdapterError('verification', 'Verification required');
++    if (res.code === -403) throw new AdapterError('permission_denied', 'Access denied');
++    if (res.code === -101) throw errors.auth('Login required');
++    if (res.code === -404) throw errors.empty();
+     if (isAuthLike(res.code, res.message)) throw errors.auth(`Bilibili: ${res.message || 'not logged in'} (${res.code})`);
+diff --git a/adapters/bilibili/video.js b/adapters/bilibili/video.js
+--- a/adapters/bilibili/video.js
++++ b/adapters/bilibili/video.js
+@@ -9,3 +9,3 @@
+     { name: 'bvid', type: 'string', required: true, help: 'BV id, video URL, or b23.tv short link' },
+-    { name: 'page', type: 'int', help: 'Multi-part (分P) selection, 1-based. Returns that part\'s title/cid/duration. Omit for the whole video (P1).' },
++    { name: 'page', type: 'int', min: 1, help: 'Multi-part (分P) selection, 1-based. Returns that part\'s title/cid/duration. Omit for the whole video (P1).' },
+   ],
+@@ -31,3 +31,5 @@
+     let cid = d.cid ?? '';
+-    let dur = d.duration || 0;
++    // Local compatibility fix: missing measurements are unknown.
++    const positive = value => Number.isSafeInteger(value) && value > 0 ? value : null;
++    let dur = positive(d.duration);
+     if (selectedPage != null) {
+@@ -37,3 +39,3 @@
+       title = partTitle || `${d.title ?? ''} P${selectedPage}`;
+-      if (Number(part.duration) > 0) dur = Number(part.duration);
++      dur = positive(part.duration);
+     }
+@@ -44,3 +46,3 @@
+       title,
+-      author: owner.name ?? '',
++      author: typeof owner.name === 'string' ? owner.name.trim() || null : null,
+       mid: owner.mid ?? '',
+@@ -56,3 +58,3 @@
+       shares: stat.share ?? 0,
+-      parts: d.videos ?? 1,
++      parts: positive(d.videos),
+       thumbnail: d.pic ?? '',
+diff --git a/adapters/manifest.json b/adapters/manifest.json
+--- a/adapters/manifest.json
++++ b/adapters/manifest.json
+@@ -408,2 +408,3 @@
+             "type": "int",
++            "min": 1,
+             "help": "Multi-part (分P) selection, 1-based. Returns that part's title/cid/duration. Omit for the whole video (P1)."

@@ -162,3 +162,32 @@ it('supports the upstream rows and paging contract without site-specific mapping
     (await browserRuntime(task, page))('bilibili.popular', { page: 3 }))
   expect(result).toMatchObject({ value: { rows: [{ bvid }], nextCursor: '4' } })
 })
+
+it.each([
+  [-352, '请求被拦截', 'verification'],
+  [-352, 'forbidden', 'verification'],
+  [-412, '', 'verification'],
+  [-403, '访问拒绝', 'permission_denied'],
+  [-403, 'login', 'permission_denied'],
+  [-101, '访问拒绝', 'login'],
+] as const)('hands off HTTP 200 business error %i (%s) without finishing', async (code, message, expected) => {
+  const run = vi.fn<typeof ego>()
+    .mockResolvedValueOnce(13)
+    .mockResolvedValueOnce({ status: 200, body: 'https://www.bilibili.com/' })
+    .mockResolvedValueOnce({ status: 200, body: { href: 'https://www.bilibili.com/', chars: 2000 } })
+    .mockResolvedValueOnce({ status: 200, body: 'Title' })
+    .mockResolvedValueOnce({ status: 200, body: { code, message } })
+    .mockResolvedValueOnce(true)
+  const task = await runTask(signal, 5000, async context => (await egoBackend(context, run))(video, args))
+  expect(task).toMatchObject({ error: { code: expected }, handoffSpaceId: 13, residual: [] })
+  expect(run.mock.calls.filter(([script]) => script.includes('handOff'))).toHaveLength(1)
+  expect(run.mock.calls.some(([script]) => script.includes('finish'))).toBe(false)
+})
+
+it('preserves unknown metadata instead of substituting one part and zero seconds', async () => {
+  const read = (data: object, input: Record<string, unknown>) =>
+    runTask(signal, 5000, async task => (await browserRuntime(task, mockPage({ code: 0, data })))(video, input))
+  expect(await read({ bvid }, { bvid })).toMatchObject({ value: [{ bvid, author: null, duration_s: null, parts: null }] })
+  expect(await read({ bvid, videos: 1, duration: 240, pages: [{ page: 1, cid: 1 }] }, { bvid, page: 1 }))
+    .toMatchObject({ value: [{ duration_s: null, parts: 1 }] })
+})

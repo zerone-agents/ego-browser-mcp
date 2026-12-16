@@ -1,2 +1,4 @@
 allowBuilds:
   tree-sitter-javascript: false
+patchedDependencies:
+  '@jackwener/browsermcp@0.0.44': patches/browsermcp-0.0.44.patch

@@ -97,3 +97,48 @@ it('allows omitted arguments and reports failed cleanup without dropping the res
     code: 'cleanup_failed', residual: ['test'], data: [{ username: 'sample' }],
   })
 })
+
+it('rejects nonpositive parts before opening a browser and declares the bound', async () => {
+  const { client, open, call } = await setup(async () => [])
+  for (const page of [0, -1, 1.5]) {
+    expect(await call(video, { bvid: a, page })).toMatchObject({ code: 'invalid_arguments' })
+  }
+  expect(open).not.toHaveBeenCalled()
+  const tool = (await client.listTools()).tools.find(tool => tool.name === video)
+  expect(tool?.inputSchema.properties?.page).toMatchObject({ minimum: 1 })
+})
+
+const first = { bvid: a, author: 'Alice', duration_s: 100, parts: 1, url: 'https://www.bilibili.com/video/' + a }
+
+it('returns a gap for empty search', async () => {
+  const { client } = await setup(async () => [])
+  expect(await compare(client, 'test')).toMatchObject({ videos: [], gap: expect.stringContaining('不足') })
+})
+
+it('reports missing fields for two incomplete videos', async () => {
+  const { client } = await setup(async (name, args) => name === search ? [{ bvid: a }, { bvid: b }]
+    : [{ ...first, bvid: args.bvid, author: null, duration_s: null, parts: null }])
+  const report = await compare(client, 'test')
+  expect(report.videos).toHaveLength(2)
+  for (const label of [a, b, '作者', '时长', '分集']) expect(report.gap).toContain(label)
+})
+
+it.each([false, true])('preserves the first video if the second is absent, replacement=%s', async replace => {
+  const c = 'BV1234567890'
+  const { client } = await setup(async (name, args) => {
+    if (name === search) return (replace ? [a,b,c] : [a,b]).map(bvid => ({ bvid }))
+    if (args.bvid === b) return []
+    return [{ ...first, bvid: args.bvid }]
+  })
+  const report = await compare(client, 'test')
+  expect(report.videos.map(row => row.bvid)).toEqual(replace ? [a,c] : [a])
+  expect(report.gap).toContain(b)
+})
+
+it('does not continue past a challenge', async () => {
+  const read = vi.fn<Query>().mockResolvedValueOnce([{ bvid: a },{ bvid: b },{ bvid: 'BV1234567890' }])
+    .mockResolvedValueOnce([first]).mockRejectedValueOnce(new Failure('verification'))
+  const { client } = await setup(read)
+  await expect(compare(client, 'test')).rejects.toMatchObject({ code: 'verification', action: expect.any(String) })
+  expect(read).toHaveBeenCalledTimes(3)
+})
