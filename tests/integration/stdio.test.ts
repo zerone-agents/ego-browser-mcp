@@ -7,9 +7,9 @@ beforeAll(() => {
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.build.json'])
 }, 30000)
 
-function launch(entry = 'tests/fixtures/offline.mjs') {
+function launch(entry = 'tests/fixtures/offline.mjs', grants = 'bilibili.video', extended = '') {
   const child = spawn(process.execPath, [entry], { env: {
-    ...process.env, EGO_BIN: '/missing/ego-browser', EGO_GRANTS: 'bilibili.video',
+    ...process.env, EGO_BIN: '/missing/ego-browser', EGO_GRANTS: grants, EGO_ADAPTER_GRANTS: extended,
   } })
   const closed = once(child, 'close')
   const stdout = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
@@ -79,4 +79,16 @@ it('restarts the actual executable after abnormal exit and diagnoses an unavaila
     app.child.stdin.end()
     expect(await app.closed).toEqual([0, null])
   } finally { app.child.kill() }
+})
+
+it('does not activate previously ignored grants without explicit migration', async () => {
+  for (const extended of ['', 'reddit.saved']) {
+    const app = launch('dist/main.js', 'bilibili.video,bilibili.history,reddit.saved', extended)
+    try {
+      const tools = [{ name: 'bilibili.video' }, ...(extended ? [{ name: 'reddit.saved' }] : [])]
+      expect(await app.initialize()).toMatchObject({ result: { tools } })
+      app.send('tools/call', { name: 'bilibili.history', arguments: {} }, 3)
+      expect(await app.receive(3)).toMatchObject({ result: { structuredContent: { code: 'permission_denied' } } })
+    } finally { app.child.stdin.end(); await app.closed }
+  }
 })

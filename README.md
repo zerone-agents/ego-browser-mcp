@@ -12,7 +12,7 @@
 pnpm install --frozen-lockfile
 pnpm build
 pnpm doctor
-EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking,reddit.search node dist/main.js
+EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking node dist/main.js
 ```
 
 最后一行等待 MCP 客户端输入。未配置授权时工具列表为空。仅测试协议和样本时，可将客户端启动命令改为 `node tests/fixtures/offline.mjs`，无需浏览器。该入口使用固定的测试授权，仅供本地验收。
@@ -22,7 +22,8 @@ EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking,reddit.search node di
 服务从 BrowserMCP 内置清单读取站点、命令和读写类型，复用上游参数校验和执行逻辑。EgoBackend 按浏览器能力做兼容性预检，无需登记网站、命令或 API 路径。客户端只能调用通过预检且显式授权的工具。
 
 - `pnpm doctor` 列出候选命令，`pnpm doctor --verbose` 解释哪些只读命令缺少所需能力。
-- `EGO_GRANTS=reddit.search,reddit.hot` 仅授权两个工具。授权可能允许读取当前会话的个人数据，请按需配置。
+- 旧变量 `EGO_GRANTS` 仅识别 #1 的三条命令。旧配置中的其他名称继续忽略。
+- 扩展授权使用独立变量，例如 `EGO_ADAPTER_GRANTS=reddit.search,reddit.hot`。两个变量的有效授权合并，不支持通配符。只读工具也可能访问当前会话的个人数据，请逐项确认。
 - 每次调用执行一条上游命令。旧版服务端比较和页面回退参数已移除，见[迁移说明](docs/app-251.md#从早期草稿迁移)。
 
 ## 首个可验收流程

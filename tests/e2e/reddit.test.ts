@@ -8,7 +8,7 @@ it('reads one public Reddit listing through the built-in search adapter', async 
   const transport = new StdioClientTransport({
     command: process.execPath, args: ['dist/main.js'],
     env: { PATH: process.env.PATH ?? '', EGO_BIN: process.env.EGO_BIN ?? 'ego-browser',
-      EGO_GRANTS: 'reddit.search,reddit.reply,gmail.inbox' },
+      EGO_ADAPTER_GRANTS: 'reddit.search,reddit.reply,gmail.inbox' },
   })
   try {
     await client.connect(transport)
