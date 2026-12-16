@@ -1,0 +1,131 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { z } from 'zod'
+import { expect, it, vi } from 'vitest'
+import { createServer } from '../../src/mcp/server.js'
+import { ego } from '../../src/backend/ego.js'
+import { Space } from '../../src/browser/space.js'
+
+// Replace a dedicated example.org page with an inert local fixture. No npm
+// session, API calls, real settings or publishing credentials are involved.
+const origin = 'https://example.org'
+const html = `<!doctype html><title>Package settings</title>
+  <button onclick="document.querySelector('section').hidden=false">Trusted Publisher</button>
+  <section hidden><label>Repository<input name="repo"></label>
+  <label>Workflow file<input name="workflow"></label>
+  <button onclick="document.querySelector('h2').textContent='Saved'">Save</button></section>
+  <h2>Review settings</h2>`
+it('reviews an isolated npm publishing form across browser calls without submitting', async () => {
+  let closed = false
+  let manual = false
+  const interactive = process.env.EGO_MANUAL_HANDOFF === '1'
+  const run: typeof ego = async (script, timeout, signal) => {
+    // Without a human test operator, simulate only the two control-gate
+    // calls. All document interactions still use the actual TaskSpace.
+    if (!interactive && script.includes('task.handOff()')) {
+      manual = true
+      return true
+    }
+    if (!interactive && script.includes('task.waitForControl(')) {
+      expect(manual).toBe(true)
+      manual = false
+      return true
+    }
+    expect(manual).toBe(false)
+    if (script.includes('await page.goto(')) {
+      script = script.replace(
+        ';emit(true)',
+        `;
+        await page.cdp("Page.setDocumentContent",{
+          frameId:(await page.cdp("Page.getFrameTree")).frameTree.frame.id,html:${JSON.stringify(html)}
+        });emit(true)`,
+      )
+    }
+    const result = await ego(script, timeout, signal)
+    if (script.includes('.finish(')) closed = true
+    return result
+  }
+  const client = new Client({ name: 'fixture', version: '1' }, { capabilities: { elicitation: { form: {} } } })
+  client.setRequestHandler(ElicitRequestSchema, async ({ params }) =>
+    params.message.includes('Save') ? { action: 'decline' } : { action: 'accept', content: { approve: true } },
+  )
+  const server = createServer(
+    () => new Set(),
+    async () => {
+      throw Error()
+    },
+    30000,
+    {
+      origins: () => new Set([origin]),
+      create: (id, title) => new Space(id, title, run),
+    },
+  )
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await server.connect(a)
+  await client.connect(b)
+  let sessionId: string | undefined
+  const call = async (name: string, args: object = {}, code: string | null = null) => {
+    const response = await client.callTool({
+      name: 'browser.' + name,
+      arguments: {
+        ...(sessionId && { sessionId }),
+        ...args,
+      },
+    })
+    if (name === 'screenshot')
+      expect(response.content).toMatchObject([{ type: 'text' }, { type: 'image', mimeType: 'image/png' }])
+    const view = z
+      .object({
+        code: z.string().nullable(),
+        sessionId: z.uuid().optional(),
+        items: z
+          .array(z.object({ name: z.string(), ref: z.uuid().optional(), filled: z.boolean().optional() }))
+          .optional(),
+      })
+      .parse(response.structuredContent)
+    expect(view.code).toBe(code)
+    sessionId ??= view.sessionId
+    return view.items ?? []
+  }
+  try {
+    const start = await call('open', { url: origin + '/', title: 'npm 发布配置' })
+    expect(start).toMatchObject([{ name: 'Trusted Publisher' }, { name: 'Review settings' }])
+    await call('click', { ref: start[0]?.ref, impact: 'Show settings' })
+    await call('handoff', {}, 'user_requested')
+    await call('snapshot', {}, 'paused')
+    if (interactive) {
+      console.log('Return control of the Package settings fixture to ego-lite within 3 minutes.')
+      await vi.waitFor(() => call('resume'), { timeout: 180000, interval: 2000 })
+    } else await call('resume')
+    for (const [name, value] of [
+      ['Repository', 'demo'],
+      ['Workflow file', 'release.yml'],
+    ]) {
+      const snapshot = await call('snapshot')
+      await call('fill', {
+        ref: snapshot.find((item) => item.name === name)?.ref,
+        impact: 'Edit local example',
+        value,
+      })
+    }
+    const review = await call('screenshot')
+    expect(review.filter((item) => item.filled)).toHaveLength(2)
+    await call(
+      'click',
+      { ref: review.find((item) => item.name === 'Save')?.ref, impact: 'Save settings' },
+      'confirmation_required',
+    )
+    expect(await call('snapshot')).toContainEqual({ name: 'Review settings' })
+    await call('tabs', { mode: 'new', url: origin + '/' })
+    await call('scroll', { delta: 80 })
+    await call('wait', { ms: 50 })
+    await call('tabs', { mode: 'switch', tab: 'p1' })
+    const original = await call('tabs', { mode: 'close', tab: 'p2' })
+    expect(original.filter((item) => item.filled)).toHaveLength(2)
+    await call('end')
+    expect(closed).toBe(true)
+  } finally {
+    await client.close()
+  }
+}, 240000)

@@ -1,0 +1,168 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { inspectPage, sensitive } from '../../src/browser/page.js'
+import type { PageRequest } from '../../src/browser/page.js'
+
+class Element {
+  tagName = 'BUTTON'
+  innerText = 'Save'
+  disabled = false
+  attrs: Record<string, string> = {}
+  click = vi.fn()
+  dispatchEvent = vi.fn()
+  getAttribute(name: string) {
+    return this.attrs[name]
+  }
+  hasAttribute(name: string) {
+    return name in this.attrs
+  }
+  matches() {
+    return this.disabled
+  }
+  getClientRects() {
+    return [1]
+  }
+  getBoundingClientRect() {
+    return { x: 1, y: 2, width: 90, height: 20 }
+  }
+  closest() {
+    return null
+  }
+}
+class Link extends Element {
+  protocol = 'https:'
+  target = ''
+  origin = 'https://www.npmjs.com'
+  href = this.origin + '/settings'
+}
+class Input extends Element {
+  name = 'Repository'
+  labels: { innerText: string }[] = []
+  readOnly = false
+  type = 'text'
+  value = ''
+}
+class Select extends Input {}
+const origin = 'https://www.npmjs.com'
+function fixture() {
+  const field = new Input(),
+    save = new Element(),
+    link = new Link(),
+    title = new Element()
+  title.tagName = 'H1'
+  title.innerText = 'Trusted publisher'
+  const nodes = [title, field, save, link]
+  const settings = { status: 200, gate: '', heading: '', title: 'npm' }
+  const draw = vi.fn()
+  const context = { fillText: draw, fillRect: vi.fn(), strokeRect: vi.fn() }
+  const document = {
+    get title() {
+      return settings.title
+    },
+    querySelector: () => (settings.heading ? { textContent: settings.heading } : null),
+    querySelectorAll: (q: string) =>
+      q.startsWith('h1')
+        ? nodes
+        : q.startsWith('input,')
+          ? [field]
+          : settings.gate && q.includes(settings.gate)
+            ? [field]
+            : [],
+    createElement: () => ({ getContext: () => context, toDataURL: () => 'data:image/png;base64,YWJj' }),
+  }
+  const scrollBy = vi.fn()
+  for (const [key, value] of Object.entries({
+    HTMLInputElement: Input,
+    HTMLTextAreaElement: class {},
+    HTMLAnchorElement: Link,
+    HTMLSelectElement: Select,
+    document,
+    location: { origin, protocol: 'https:', href: link.href },
+    innerWidth: 800,
+    innerHeight: 600,
+    controls: undefined,
+    window: { scrollBy },
+    getComputedStyle: () => ({ visibility: 'visible' }),
+  }))
+    vi.stubGlobal(key, value)
+  vi.spyOn(performance, 'getEntriesByType').mockImplementation(() => [
+    Object.assign(new PerformanceMark('page'), { responseStatus: settings.status }),
+  ])
+  const inspect = (data: Partial<PageRequest> = {}) =>
+    inspectPage({ origin, action: 'inspect', ...data }, sensitive)
+  function ref(index: number) {
+    const value = inspect().items?.[index]?.ref
+    if (!value) throw Error('missing reference')
+    return value
+  }
+  return { field, save, link, nodes, inspect, settings, draw, ref, scrollBy }
+}
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('masks values and sensitive labels in the snapshot and viewport', () => {
+  const { field, save, link, inspect, draw, nodes } = fixture()
+  field.value = 'npm_super_private'
+  field.labels = [{ innerText: 'Workflow file' }]
+  save.innerText = 'npm_super_private_access_123456789'
+  link.attrs['aria-label'] = ' Settings\n '
+  const sensitive = new Input()
+  sensitive.name = 'secret'
+  sensitive.attrs['aria-label'] = 'do not show'
+  nodes.push(sensitive)
+  const result = inspect({ action: 'screenshot' })
+  expect(result.items).toMatchObject([
+    { role: 'heading' },
+    { name: 'Workflow file', filled: true },
+    { name: 'Settings', role: 'link' },
+  ])
+  expect(result.image).toBe('YWJj')
+  expect(JSON.stringify([result, draw.mock.calls])).not.toMatch(/private|do not show/)
+  link.origin = 'https://other.org'
+  expect(inspect().items?.at(-1)).not.toHaveProperty('ref')
+})
+
+it('binds one approval to an unchanged element and form state', () => {
+  const { inspect, ref, field, save, scrollBy } = fixture()
+  const id = ref(1)
+  expect(inspect({ action: 'fill', ref: id, value: 'demo' })).toEqual({ applied: true })
+  expect(field.value).toBe('demo')
+  expect(field.dispatchEvent).toHaveBeenCalledTimes(2)
+  expect(inspect({ action: 'fill', ref: id, value: 'other' })).toEqual({ error: 'stale_ref' })
+  const button = ref(2)
+  field.value = 'changed'
+  expect(inspect({ action: 'click', ref: button })).toEqual({ error: 'stale_ref' })
+  expect(save.click).not.toHaveBeenCalled()
+  expect(inspect({ action: 'click', ref: ref(2) })).toEqual({ applied: true })
+  expect(save.click).toHaveBeenCalledOnce()
+  expect(inspect({ action: 'fill', ref: ref(1), value: 'token' })).toEqual({ error: 'invalid_arguments' })
+  expect(inspect({ action: 'click', ref: ref(1) })).toEqual({ error: 'invalid_arguments' })
+  expect(inspect({ action: 'scroll', delta: 150 })).toEqual({ applied: true })
+  expect(scrollBy).toHaveBeenCalledWith(0, 150)
+  field.readOnly = true
+  save.disabled = true
+  expect(
+    inspect()
+      .items?.slice(1, 3)
+      .every((item) => !item.ref),
+  ).toBe(true)
+})
+
+it('pauses before access to a challenge or unexpected origin', () => {
+  const { inspect, settings } = fixture()
+  expect(inspect({ origin: 'https://other.org' })).toEqual({ blocked: 'origin' })
+  expect(inspect({ action: 'guard' })).toEqual({ applied: true })
+  settings.gate = 'password'
+  expect(inspect()).toEqual({ blocked: 'login' })
+  settings.gate = 'captcha'
+  expect(inspect()).toEqual({ blocked: 'verification' })
+  settings.gate = ''
+  settings.heading = 'Sign in'
+  expect(inspect()).toEqual({ blocked: 'login' })
+  settings.heading = '双重验证'
+  expect(inspect()).toEqual({ blocked: 'verification' })
+  settings.heading = ''
+  settings.status = 429
+  expect(inspect()).toEqual({ blocked: 'verification' })
+})

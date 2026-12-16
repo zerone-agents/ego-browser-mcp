@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -8,9 +11,9 @@ beforeAll(() => {
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.build.json'])
 }, 30000)
 
-function launch(entry = 'tests/fixtures/offline.mjs', grants = 'bilibili.video', extended = '') {
+function launch(entry = 'tests/fixtures/offline.mjs', grants = 'bilibili.video', extended = '', file = '') {
   const child = spawn(process.execPath, [entry], { env: {
-    ...process.env, EGO_BIN: '/missing/ego-browser', EGO_GRANTS: grants, EGO_ADAPTER_GRANTS: extended,
+    ...process.env, EGO_BROWSER_ORIGINS:'', EGO_BROWSER_ORIGINS_FILE:file, EGO_BIN: '/missing/ego-browser', EGO_GRANTS: grants, EGO_ADAPTER_GRANTS: extended,
   } })
   const closed = once(child, 'close')
   const stdout = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
@@ -111,4 +114,26 @@ it('rejects page-dependent arguments over stdio before contacting ego-lite', asy
       expect(reply).not.toHaveProperty('result.structuredContent.handoffSpaceId')
     }
   } finally { app.child.stdin.end(); await app.closed }
+})
+
+it('reloads browser origins for both discovery and dispatch in a running stdio process', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ego-mcp-grants-'))
+  const file = join(dir, 'origins')
+  const url = 'https://www.npmjs.com'
+  writeFileSync(file, url)
+  const app = launch('dist/main.js', '', 'browser.open', file)
+  try {
+    expect(await app.initialize()).toMatchObject({ result: {
+      tools: expect.arrayContaining([expect.objectContaining({ name: 'browser.open' })]),
+    } })
+    writeFileSync(file, '')
+    app.send('tools/call', { name: 'browser.open', arguments: { url } }, 3)
+    expect(await app.receive(3)).toMatchObject({ result: { structuredContent: { code: 'permission_denied' } } })
+    app.send('tools/list', {}, 4)
+    expect(await app.receive(4)).toMatchObject({ result: { tools: [] } })
+  } finally {
+    app.child.stdin.end()
+    await app.closed
+    rmSync(dir, { recursive: true })
+  }
 })
