@@ -14,7 +14,12 @@ const html = `<!doctype html><title>Package settings</title>
   <button onclick="document.querySelector('section').hidden=false">Trusted Publisher</button>
   <section hidden><label>Repository<input name="repo"></label>
   <label>Workflow file<input name="workflow"></label>
-  <button onclick="document.querySelector('h2').textContent='Saved'">Save</button></section>
+  <form id="settings" action="/save" onsubmit="return false">
+    <select name="permissions" multiple><option selected>read</option><option>admin</option></select>
+  </form>
+  <button form="settings" formaction="https://example.invalid/save">Offsite</button>
+  <button form="settings" formtarget="_blank">Popup</button>
+  <button form="settings" onclick="document.querySelector('h2').textContent='Saved'">Save</button></section>
   <h2>Review settings</h2>`
 it('reviews an isolated npm publishing form across browser calls without submitting', async () => {
   let closed = false
@@ -110,7 +115,8 @@ it('reviews an isolated npm publishing form across browser calls without submitt
       })
     }
     const review = await call('screenshot')
-    expect(review.filter((item) => item.filled)).toHaveLength(2)
+    expect(review.filter((item) => item.filled)).toHaveLength(3)
+    expect(review.some((item) => ['Offsite', 'Popup'].includes(item.name) && item.ref)).toBe(false)
     await call(
       'click',
       { ref: review.find((item) => item.name === 'Save')?.ref, impact: 'Save settings' },
@@ -122,7 +128,7 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     await call('wait', { ms: 50 })
     await call('tabs', { mode: 'switch', tab: 'p1' })
     const original = await call('tabs', { mode: 'close', tab: 'p2' })
-    expect(original.filter((item) => item.filled)).toHaveLength(2)
+    expect(original.filter((item) => item.filled)).toHaveLength(3)
     await call('end')
     expect(closed).toBe(true)
   } finally {

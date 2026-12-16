@@ -29,6 +29,7 @@ class Element {
   }
 }
 class Link extends Element {
+  override innerText = 'Settings'
   protocol = 'https:'
   target = ''
   origin = 'https://www.npmjs.com'
@@ -41,16 +42,29 @@ class Input extends Element {
   type = 'text'
   value = ''
 }
-class Select extends Input {}
+class Select extends Input {
+  selectedOptions = [Object.assign(new Element(), { value: 'read', index: 0 })]
+}
+class Button extends Element {
+  type = 'submit'
+  form: { action: string; getAttribute: (name: string) => string | null; method: string } | null = null
+  get formAction() {
+    return this.attrs.formaction
+  }
+  get formTarget() {
+    return this.attrs.formtarget
+  }
+}
 const origin = 'https://www.npmjs.com'
 function fixture() {
   const field = new Input(),
-    save = new Element(),
+    save = new Button(),
     link = new Link(),
     title = new Element()
   title.tagName = 'H1'
   title.innerText = 'Trusted publisher'
   const nodes = [title, field, save, link]
+  const prompts: Element[] = []
   const settings = { status: 200, gate: '', heading: '', title: 'npm' }
   const draw = vi.fn()
   const context = { fillText: draw, fillRect: vi.fn(), strokeRect: vi.fn() }
@@ -58,19 +72,22 @@ function fixture() {
     get title() {
       return settings.title
     },
-    querySelector: () => (settings.heading ? { textContent: settings.heading } : null),
+    querySelector: () => null,
     querySelectorAll: (q: string) =>
-      q.startsWith('h1')
-        ? nodes
-        : q.startsWith('input,')
-          ? [field]
-          : settings.gate && q.includes(settings.gate)
-            ? [field]
-            : [],
+      q.includes('[role=heading]') || q.includes('legend')
+        ? [...prompts, Object.assign(new Element(), { innerText: settings.heading })]
+        : q.startsWith('h1')
+          ? nodes
+          : q.startsWith('input,')
+            ? nodes.filter((n) => n instanceof Input)
+            : settings.gate && q.includes(settings.gate)
+              ? [field]
+              : [],
     createElement: () => ({ getContext: () => context, toDataURL: () => 'data:image/png;base64,YWJj' }),
   }
   const scrollBy = vi.fn()
   for (const [key, value] of Object.entries({
+    HTMLButtonElement: Button,
     HTMLInputElement: Input,
     HTMLTextAreaElement: class {},
     HTMLAnchorElement: Link,
@@ -94,7 +111,7 @@ function fixture() {
     if (!value) throw Error('missing reference')
     return value
   }
-  return { field, save, link, nodes, inspect, settings, draw, ref, scrollBy }
+  return { prompts, field, save, link, nodes, inspect, settings, draw, ref, scrollBy }
 }
 afterEach(() => {
   vi.restoreAllMocks()
@@ -166,3 +183,62 @@ it('pauses before access to a challenge or unexpected origin', () => {
   settings.status = 429
   expect(inspect()).toEqual({ blocked: 'verification' })
 })
+
+it('invalidates Save on additional selections or changed disabled state', () => {
+  const { nodes, ref, inspect, save, field } = fixture()
+  const permissions = new Select()
+  permissions.value = 'read'
+  nodes.push(permissions)
+  const admin = Object.assign(new Element(), { value: 'admin', index: 1 })
+  for (const change of [
+    () => permissions.selectedOptions.push(admin),
+    () => {
+      admin.disabled = true
+    },
+    () => {
+      field.disabled = true
+    },
+  ]) {
+    const button = ref(2)
+    change()
+    expect(inspect({ action: 'click', ref: button })).toEqual({ error: 'stale_ref' })
+  }
+  expect(save.click).not.toHaveBeenCalled()
+})
+
+it('checks the associated form and button overrides before offering or activating Save', () => {
+  const { inspect, ref, save } = fixture()
+  const other = 'https://other.example/save'
+  save.form = { action: other, getAttribute: () => null, method: 'post' }
+  expect(inspect().items?.some((item) => item.name === 'Save' && item.ref)).toBe(false)
+  save.attrs.formaction = origin + '/save'
+  const button = ref(2)
+  save.attrs.formaction = other
+  expect(inspect({ action: 'click', ref: button })).toEqual({ error: 'stale_ref' })
+  delete save.attrs.formaction
+  save.form.action = origin + '/save'
+  save.attrs.formtarget = '_blank'
+  expect(inspect().items?.some((item) => item.name === 'Save' && item.ref)).toBe(false)
+  delete save.attrs.formtarget
+  save.form.getAttribute = () => 'external-window'
+  expect(inspect().items?.some((item) => item.name === 'Save' && item.ref)).toBe(false)
+  save.attrs.formtarget = '_self'
+  const id = ref(2)
+  save.form.action = origin + '/publish'
+  expect(inspect({ action: 'click', ref: id })).toEqual({ error: 'stale_ref' })
+  expect(save.click).not.toHaveBeenCalled()
+  expect(inspect({ action: 'click', ref: ref(2) })).toEqual({ applied: true })
+})
+
+it.each(['双重验证', 'Enter the authentication code'])(
+  'stops on a visible prompt %s before reading or acting',
+  (message) => {
+    const { inspect, ref, save, prompts, field } = fixture()
+    field.name = 'code'
+    const button = ref(2)
+    prompts.push(Object.assign(new Element(), { tagName: 'H2', innerText: message }))
+    expect(inspect({ action: 'click', ref: button })).toEqual({ blocked: 'verification' })
+    expect(inspect()).toEqual({ blocked: 'verification' })
+    expect(save.click).not.toHaveBeenCalled()
+  },
+)
