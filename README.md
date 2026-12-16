@@ -19,18 +19,19 @@ EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking,reddit.search node di
 
 ## Adapter 发现和复用
 
-启动时从 BrowserMCP 内置 manifest 读取站点、命令、读写类型和参数。服务对照已审核的只读 GET 路径筛选可执行的命令，再按客户端授权返回工具。使用 `pnpm doctor` 查看已安装的站点数、命令数和授权前的候选列表。
+服务从 BrowserMCP 内置清单读取站点、命令和读写类型，复用上游参数校验和执行逻辑。EgoBackend 按浏览器能力做兼容性预检，无需登记网站、命令或 API 路径。客户端只能调用通过预检且显式授权的工具。
 
-- `EGO_GRANTS=reddit.search,reddit.hot` 仅开放这两个 Reddit 工具。
-- 原有 B 站授权配置继续生效。接入其他站点时，在 [站点策略](src/adapters/profiles.ts) 中登记允许的域名和命令路径，复用上游 Adapter 和通用列表处理。详细规则见[接入文档](docs/app-251.md#动态发现与权限)。
+- `pnpm doctor` 列出候选命令，`pnpm doctor --verbose` 解释哪些只读命令缺少所需能力。
+- `EGO_GRANTS=reddit.search,reddit.hot` 仅授权两个工具。授权可能允许读取当前会话的个人数据，请按需配置。
+- 每次调用执行一条上游命令。旧版服务端比较和页面回退参数已移除，见[迁移说明](docs/app-251.md#从早期草稿迁移)。
 
 ## 首个可验收流程
 
 用户要求搜索 B 站的 Python 入门教程，比较前两条有效视频的作者、时长和分集，附来源链接。
 
 1. 客户端按需启动独立 Node 进程，通过 stdio 发现只读工具。
-2. 服务按客户端授权和命令白名单筛选发现结果，执行前再次校验。此流程使用 `bilibili.search`、`bilibili.video` 和 `bilibili.ranking`。
-3. EgoBackend 为任务管理 TaskSpace 和页面。按搜索顺序跳过无 BV 号记录，逐条读取详情。结果不足两条时说明缺口。
+2. 服务按上游只读属性、支持的浏览器能力和客户端授权筛选发现结果，执行前再次校验。此流程使用 `bilibili.search`、`bilibili.video` 和 `bilibili.ranking`。
+3. EgoBackend 为任务管理 TaskSpace 和页面。[客户端示例](examples/compare.ts)按搜索顺序跳过无 BV 号记录，逐条读取详情。结果不足两条时说明缺口。
 4. 服务返回结构化数据、来源、执行路径和错误。客户端负责最终展示和用户交互。登录、验证和权限拒绝需要用户介入。
 5. 完成、取消或超时后释放本任务资源，保留用户页面。原型中的任意 JS 和通用点击不对客户端开放。
 

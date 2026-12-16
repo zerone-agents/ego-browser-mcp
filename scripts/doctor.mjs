@@ -4,9 +4,13 @@ console.log('Node', process.version)
 try {
   const { readManifest } = await import('../dist/backend/upstream.js')
   const sites = Object.values(await readManifest())
-  const { catalog } = await import('../dist/adapters/catalog.js')
+  const { catalog, excluded } = await import('../dist/adapters/catalog.js')
   console.log('Built-in sites:', sites.length, 'commands:', sites.reduce((sum, site) => sum + Object.keys(site).length, 0))
-  console.log('Supported before grants:', [...catalog.keys()].join(', '))
+  console.log('Read candidates:', catalog.size, 'unsupported:', excluded.size)
+  if (process.argv.includes('--verbose')) {
+    for (const [name, reasons] of excluded) console.log(name, reasons.join(', '))
+  }
+  console.log('Candidates before grants:', [...catalog.keys()].join(', '))
   console.log('BrowserMCP 0.0.44 Runtime OK')
 } catch {
   console.error('Runtime unavailable. Run pnpm install --frozen-lockfile and pnpm build.')

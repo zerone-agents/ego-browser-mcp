@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { resolveTool } from '../adapters/catalog.js'
 import type { Query } from '../adapters/types.js'
 import { Failure } from '../core/cancellation/deadline.js'
 import type { Task } from '../core/tasks/task.js'
@@ -45,26 +44,32 @@ export async function egoBackend(task: Task, run = ego): Promise<Query> {
     if (status !== 200) throw new Failure('execution_failed')
     return body
   }
-  let adapter: Query | undefined
-  let origin: string | undefined
+  function guard(domain: string) {
+    return `
+      const domain = ${JSON.stringify(domain)};
+      const u = new URL(await page.url());
+      if (u.protocol !== 'https:' || u.port || !(u.hostname === domain || u.hostname.endsWith('.' + domain))) emit({status:403});
+      else if (await page.evaluate(() => /安全验证|人机验证|验证码|captcha/i.test(document.title))) emit({status:412});
+      else if (await page.evaluate(() => /请先登录|sign in required/i.test(document.title))) emit({status:401});
+      else `
+  }
+  const adapter = await browserRuntime(task, {
+    async goto(url, domain) {
+      const raw = await read('await page.goto(' + JSON.stringify(url) + ');' + guard(domain) + `
+        emit({status:await page.evaluate(() => performance.getEntriesByType('navigation')[0]?.responseStatus || 200),
+          body:await page.url()})`)
+      return z.string().parse(raw)
+    },
+    evaluate: (script, domain) => read(guard(domain) +
+      'emit({status:200,body:await page.evaluate(' + JSON.stringify(script) + ')})'),
+    fetchJson: (url, domain) => read(guard(domain) + `
+      emit(await page.evaluate(async ({url,ms}) => {
+        const r=await fetch(url,{credentials:"include",redirect:"error",signal:AbortSignal.timeout(ms)});
+        return {status:r.status,body:r.ok?await r.json():null};
+      },` + JSON.stringify({ url, ms: task.remaining() }) + '))'),
+  })
   return async (name, args) => {
-    const { profile, command } = resolveTool(name)
-    const guard = 'if(new URL(await page.url()).origin !== ' + JSON.stringify(profile.origin) +
-      ') emit({status:403});' + (profile.guard ?? '') + ' else '
-    const navigate = (url: string) => 'await page.goto(' + JSON.stringify(url) + ');' + guard
     try {
-      const fallback = profile.fallback?.(command, args)
-      if (fallback) return await read(navigate(fallback.url) + fallback.script)
-      if (origin && origin !== profile.origin) throw new Failure('permission_denied')
-      if (!adapter) {
-        origin = profile.origin
-        await read(navigate(origin + '/') + 'emit({status:200})')
-        adapter = await browserRuntime(task, url => read(guard + `
-          emit(await page.evaluate(async ({url,ms}) => {
-            const r=await fetch(url,{credentials:"include",redirect:"error",signal:AbortSignal.timeout(ms)});
-            return {status:r.status,body:r.ok?await r.json():null};
-          },` + JSON.stringify({ url, ms: task.remaining() }) + '))'))
-      }
       return await adapter(name, args)
     } catch (error) {
       if (error instanceof Failure && ['verification','permission_denied','login'].includes(error.code)) {

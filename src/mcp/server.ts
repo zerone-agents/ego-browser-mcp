@@ -1,7 +1,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { catalog, execute } from '../adapters/catalog.js'
+import { catalog, recordResult } from '../adapters/catalog.js'
 import type { Query, Report } from '../adapters/types.js'
 import { Failure } from '../core/cancellation/deadline.js'
 import { canUseCommand } from '../core/permissions/commands.js'
@@ -36,20 +36,18 @@ export function createServer(grants: () => ReadonlySet<string>, open: (task: Tas
       requireGrant(params.name)
       const parsed = tool.schema.safeParse(params.arguments ?? {})
       if (!parsed.success) throw new Failure('invalid_arguments')
-      for (const dependency of tool.profile.requires?.(tool.command, parsed.data) ?? []) requireGrant(dependency)
       const query = await open(context)
-      await execute(tool, parsed.data, async (name, args) => {
-        context.remaining()
-        requireGrant(name)
-        console.error(JSON.stringify({ taskId: context.id, dispatch: name }))
-        const data = await query(name, args)
-        context.remaining()
-        return data
-      }, out)
+      context.remaining()
+      requireGrant(params.name)
+      out.path.push(params.name)
+      console.error(JSON.stringify({ taskId: context.id, dispatch: params.name }))
+      const response = await query(params.name, parsed.data)
+      context.remaining()
+      recordResult(response, out)
     })
     const code = 'error' in task ? task.error.code : task.residual.length ? 'cleanup_failed' : null
     const action = code && actions[code]
-    const status = action ? 'handoff' : code ? 'error' : out.gaps.length ? 'partial' : 'ok'
+    const status = action ? 'handoff' : code ? 'error' : 'ok'
     const elapsedMs = Math.round(performance.now() - started)
     const summary = { taskId: task.id, operation, elapsedMs, status, code, residual: task.residual }
     console.error(JSON.stringify(summary))

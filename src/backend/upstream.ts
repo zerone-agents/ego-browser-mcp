@@ -18,7 +18,11 @@ export async function loadRuntime(root?: URL) {
     for (const method of ['init', 'runSite', 'shutdown']) {
       if (typeof Runtime.prototype[method] !== 'function') throw new Error()
     }
-    return { Runtime: Runtime as new (options: object) => Runtime, dir: fileURLToPath(new URL('adapters', root)) }
+    const schema = await import(new URL('dist/src/sites/schema.js', root).href)
+    if (typeof schema.argsToShape !== 'function' || typeof schema.validateArgDefinitions !== 'function') throw Error()
+    const argsToShape: (args: unknown[]) => Record<string, z.ZodType> = schema.argsToShape
+    const validateArgDefinitions: (args: unknown[]) => void = schema.validateArgDefinitions
+    return { argsToShape, validateArgDefinitions, Runtime: Runtime as new (options: object) => Runtime, dir: fileURLToPath(new URL('adapters', root)) }
   } catch {
     throw new Failure('incompatible_runtime')
   }

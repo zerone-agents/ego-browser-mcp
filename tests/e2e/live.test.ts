@@ -1,3 +1,4 @@
+import { compare } from '../../examples/compare.js'
 import { Readable } from 'node:stream'
 import { createInterface } from 'node:readline'
 import { z } from 'zod'
@@ -21,18 +22,19 @@ it('reads public videos over stdio twice, stopping on intervention', async () =>
     if (!(stderr instanceof Readable)) throw Error('missing diagnostic stream')
     const events = createInterface({ input: stderr })
     for (let i = 0; i < 2; i++) {
+      const start = performance.now()
+      const result = await compare(client, 'Python 入门')
+      expect(result.videos).toHaveLength(2)
+      console.log('compareMs', Math.round(performance.now() - start), result.videos)
       for (const [name, args] of [
-        ['bilibili.search', { query: 'Python 入门' }],
         ['bilibili.video', { bvid: 'BV1Jgf6YvE8e' }],
         ['bilibili.video', { bvid: 'BV1rpWjevEip', page: 2 }],
         ['bilibili.ranking', { limit: 1 }],
-        ['bilibili.video', { bvid: 'BV1Jgf6YvE8e', mode: 'public_page' }],
       ] as const) {
         const result = await client.callTool({ name, arguments: args })
         const report = z.object({ status: z.string(), data: z.array(z.unknown()) }).passthrough().parse(result.structuredContent)
         console.log(JSON.stringify(report))
         expect(report.status).toBe('ok')
-        if (name === 'bilibili.search') expect(report.data).toHaveLength(2)
         if ('page' in args) expect(report.data).toMatchObject([{ cid: 500001658674168 }])
       }
     }
@@ -41,13 +43,13 @@ it('reads public videos over stdio twice, stopping on intervention', async () =>
       events.on('line', line => {
         const event = JSON.parse(line)
         if (event.dispatch === 'bilibili.video') stop.abort()
-        if (event.operation === 'bilibili.search') {
+        if (event.operation === 'bilibili.video') {
           if (event.code === 'cancelled' && !event.residual.length) resolve()
           else reject(Error(event.code ?? event.status))
         }
       })
     })
-    const call = client.callTool({ name: 'bilibili.search', arguments: { query: 'Python 入门' } },
+    const call = client.callTool({ name: 'bilibili.video', arguments: { bvid: 'BV1Jgf6YvE8e' } },
       undefined, { signal: stop.signal })
     await Promise.all([expect(call).rejects.toThrow(), cleaned])
     const next = await client.callTool({ name: 'bilibili.ranking', arguments: { limit: 1 } })

@@ -8,6 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@babel/parser':
+        specifier: 7.29.19
+        version: 7.29.19
+      '@babel/types':
+        specifier: 7.29.18
+        version: 7.29.18
       '@jackwener/browsermcp':
         specifier: 0.0.44
         version: 0.0.44
