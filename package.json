@@ -15,14 +15,25 @@
     "test:unit": "vitest run tests/unit/",
     "test:integration": "vitest run tests/integration/",
     "test:contract": "vitest run tests/contract/",
-    "test:e2e": "vitest run --mode e2e",
+    "test:e2e": "vitest run --mode e2e --reporter=verbose --silent=false",
     "test:coverage": "vitest run --coverage",
-    "test:watch": "vitest watch"
+    "test:watch": "vitest watch",
+    "start": "node dist/main.js",
+    "doctor": "node scripts/doctor.mjs",
+    "start:offline": "node tests/fixtures/offline.mjs",
+    "test:codex": "node scripts/codex-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
     "@vitest/coverage-v8": "^4.1.12",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "@babel/parser": "7.29.19",
+    "@babel/types": "7.29.18",
+    "@jackwener/browsermcp": "0.0.44",
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "zod": "4.6.5"
   }
 }

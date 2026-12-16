@@ -3,6 +3,7 @@
     "target": "ES2023",
     "lib": ["ES2023"],
     "module": "NodeNext",
+    "resolveJsonModule": true,
     "moduleResolution": "NodeNext",
     "types": ["node"],
     "strict": true,
@@ -15,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "examples/**/*.ts", "vitest.config.ts"]
 }
