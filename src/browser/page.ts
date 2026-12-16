@@ -27,32 +27,54 @@ export function inspectPage(
   if (location.origin !== origin || location.protocol !== 'https:') return { blocked: 'origin' }
   const visible = (node: HTMLElement) =>
     node.getClientRects().length && getComputedStyle(node).visibility === 'visible'
-  const challenge =
-    /captcha|two[ -]?(factor|step)|2fa|mfa\b|verification|verify your|security check|one.time|enter (?:the |your )?(?:\d+[ -]digit )?code\b|(?:authentication|authenticator|security|login|短信|动态)[ -]?(?:code|口令|密码)|二次验证|两步验证|身份验证|access denied|too many requests|验证码|人机验证|安全验证|双重验证|风控|访问受限|请求过于频繁/i
-  const login = /sign[ -]?in|log[ -]?in|登录/i
+  // A heading can name a challenge. A setting or explanatory paragraph
+  // needs an active request, not just a mention of login or verification.
+  const challengeTitle =
+    /^(?:captcha|two[ -]?(?:factor|step)(?: authentication| verification)?|2fa|mfa|verification|security check|identity verification|二次验证|两步验证|身份验证|人机验证|安全验证|双重验证|风控)(?:$|\s+[|–—-]\s+)/i
+  const loginTitle = /^(?:sign[ -]?in|log[ -]?in|登录)(?:$|\s+[|–—-]\s+)/i
+  const challengeRequest =
+    /(?:verification|authentication|2fa|mfa) (?:is )?required|verify (?:your|that you)|(?:enter|provide|type) (?:the |your |a )?(?:\d+[ -]digit )?(?:(?:verification|authentication|authenticator|security|login|one[ -]?time) )?code\b|access denied|too many requests|访问受限|请求过于频繁|^(?:请|需要|必须)?(?:先)?(?:完成|输入|进行|通过).{0,12}(?:验证码|验证|动态口令|动态密码)/i
+  const loginRequest =
+    /(?:sign[ -]?in|log[ -]?in) (?:is )?required|^please (?:sign[ -]?in|log[ -]?in)\b|^(?:sign[ -]?in|log[ -]?in) to\b|^(?:请|需要|必须)(?:先|重新)?登录|^登录后(?:继续|才可)/i
+  const codeLabel =
+    /^(?:(?:authentication|authenticator|security|verification|login|one[ -]?time|2fa|mfa)[ -]?(?:code|password)|otp|(?:短信|动态|手机|邮箱)?验证码|动态口令)[\s:：*]*$/i
   const prompts = document.querySelectorAll<HTMLElement>(
     'h1,h2,h3,h4,h5,h6,[role=heading],[role=dialog],legend,label,form p,[role=alert],input[placeholder],input[aria-label]',
   )
-  const heading = [
-    document.title,
-    ...Array.from(prompts)
-      .filter(visible)
-      .map((node) =>
-        [node.innerText, node.getAttribute('placeholder'), node.getAttribute('aria-label')].join(' '),
-      ),
-  ].join(' ')
+  const headings = [document.title.trim()]
+  const messages = [...headings]
+  let codeField = false
+  for (const node of Array.from(prompts)) {
+    if (!visible(node)) continue
+    const text = (node.innerText ?? '').trim()
+    if (/^H[1-6]$/.test(node.tagName) || ['heading', 'dialog', 'alert'].includes(node.getAttribute('role') ?? ''))
+      headings.push(text)
+    const parts = [text, node.getAttribute('placeholder') ?? '', node.getAttribute('aria-label') ?? '']
+    if (node.tagName === 'LABEL' || node.tagName === 'INPUT')
+      codeField ||= parts.some((part) => codeLabel.test(part.trim()))
+    messages.push(...parts.filter(Boolean))
+  }
   const status = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)
     ?.responseStatus
   const shown = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector)).some(visible)
   if (
-    challenge.test(heading) ||
+    codeField ||
+    headings.some((text) => challengeTitle.test(text) || codeLabel.test(text)) ||
+    messages.some((text) => challengeRequest.test(text)) ||
+    shown('iframe[src*="captcha"],[id*="captcha"]') ||
     shown(
-      'input[autocomplete="one-time-code"],iframe[src*="captcha"],[id*="captcha"],input[name*="otp" i],input[name*="2fa" i]',
+      'input:is([autocomplete="one-time-code"],[name*="otp" i],[name*="2fa" i]):not([type=checkbox],[type=radio],[type=button],[type=submit])',
     ) ||
     [403, 412, 429].includes(status ?? 0)
   )
     return { blocked: 'verification' }
-  if (login.test(heading) || status === 401 || shown('input[type=password]')) return { blocked: 'login' }
+  if (
+    headings.some((text) => loginTitle.test(text)) ||
+    messages.some((text) => loginRequest.test(text)) ||
+    status === 401 ||
+    shown('input[type=password]')
+  )
+    return { blocked: 'login' }
 
   if (action === 'guard') return { applied: true }
   const clean = (s: string) =>
@@ -152,7 +174,7 @@ export function inspectPage(
     const id = crypto.randomUUID()
     const signature = JSON.stringify([
       location.href,
-      heading,
+      messages,
       role,
       name,
       link && node.href,

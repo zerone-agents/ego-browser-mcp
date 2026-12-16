@@ -75,7 +75,7 @@ function fixture() {
     querySelector: () => null,
     querySelectorAll: (q: string) =>
       q.includes('[role=heading]') || q.includes('legend')
-        ? [...prompts, Object.assign(new Element(), { innerText: settings.heading })]
+        ? [...prompts, Object.assign(new Element(), { tagName: 'H1', innerText: settings.heading })]
         : q.startsWith('h1')
           ? nodes
           : q.startsWith('input,')
@@ -242,3 +242,30 @@ it.each(['双重验证', 'Enter the authentication code'])(
     expect(save.click).not.toHaveBeenCalled()
   },
 )
+
+it.each([
+  ['LABEL', 'Require two-factor authentication for publishing'],
+  ['LABEL', 'Send me login notifications'],
+  ['P', '启用双重验证后，登录时会要求输入验证码。'],
+  ['H2', 'Two-factor authentication settings'],
+  ['H2', '登录通知'],
+])('allows a settings %s with static text %s', (tagName, innerText) => {
+  const { inspect, prompts, settings } = fixture()
+  settings.title = 'Package settings'
+  prompts.push(Object.assign(new Element(), { tagName, innerText }))
+  expect(inspect().items?.[2]?.ref).toBeDefined()
+  expect(inspect({ action: 'guard' })).toEqual({ applied: true })
+})
+
+it.each([
+  ['LABEL', 'Authentication code', 'verification'],
+  ['P', 'Please enter the code sent to your phone', 'verification'],
+  ['P', '请先登录后继续', 'login'],
+  ['P', 'Sign in required to continue', 'login'],
+  ['P', 'Please sign in', 'login'],
+  ['P', '请输入验证码', 'verification'],
+])('stops on active %s prompt %s', (tagName, innerText, blocked) => {
+  const { inspect, prompts } = fixture()
+  prompts.push(Object.assign(new Element(), { tagName, innerText }))
+  expect(inspect()).toEqual({ blocked })
+})

@@ -11,6 +11,8 @@ import { Space } from '../../src/browser/space.js'
 // session, API calls, real settings or publishing credentials are involved.
 const origin = 'https://example.org'
 const html = `<!doctype html><title>Package settings</title>
+  <label><input type="checkbox" name="require_2fa" value="">Require two-factor authentication for publishing</label>
+  <label><input type="checkbox" name="notifications" value="">Send me login notifications</label>
   <button onclick="document.querySelector('section').hidden=false">Trusted Publisher</button>
   <section hidden><label>Repository<input name="repo"></label>
   <label>Workflow file<input name="workflow"></label>
@@ -95,8 +97,11 @@ it('reviews an isolated npm publishing form across browser calls without submitt
   }
   try {
     const start = await call('open', { url: origin + '/', title: 'npm 发布配置' })
-    expect(start).toMatchObject([{ name: 'Trusted Publisher' }, { name: 'Review settings' }])
-    await call('click', { ref: start[0]?.ref, impact: 'Show settings' })
+    expect(start).toContainEqual({ name: 'Review settings' })
+    await call('click', {
+      ref: start.find((item) => item.name === 'Trusted Publisher')?.ref,
+      impact: 'Show settings',
+    })
     await call('handoff', {}, 'user_requested')
     await call('snapshot', {}, 'paused')
     if (interactive) {
