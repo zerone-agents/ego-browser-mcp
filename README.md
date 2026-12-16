@@ -1,8 +1,21 @@
 # ego-browser-mcp
 
-独立运行的本地 MCP 服务，计划通过 BrowserMCP 调度网站适配器，由外部安装的 ego-lite 执行浏览器操作。首个目标客户端是 Codex 和 Zerone App。服务不依赖 Zerone App 或 Kaze。
+独立运行的本地 MCP 服务，通过 BrowserMCP 调度网站适配器，由外部安装的 ego-lite 执行浏览器操作。首个目标客户端是 Codex 和 Zerone App。服务不依赖 Zerone App 或 Kaze。
 
-**当前状态**　设计与原型验证阶段。仓库尚无可安装版本。此前的独立实验验证了有限的页面桥接和进程内 MCP 通信，尚未验证外部客户端通过 stdio 启动、取消和恢复任务。
+**当前状态**　可从源码构建并通过 stdio 启动，已验证标准 MCP 客户端和 Codex app-server。尚未发布安装包。接口、部署示例、版本约束和实测数据见 [App #251 接入与验收记录](docs/app-251.md)。
+
+## 快速开始
+
+使用 Node.js 24 和 pnpm 11.7.0，另行安装 ego-lite 并确保 `ego-browser` 可执行。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm doctor
+EGO_GRANTS=bilibili.search,bilibili.video,bilibili.ranking node dist/main.js
+```
+
+最后一行等待 MCP 客户端输入。未配置授权时工具列表为空。仅测试协议和样本时，可将客户端启动命令改为 `node tests/fixtures/offline.mjs`，无需浏览器。该入口使用固定的测试授权，仅供本地验收。
 
 ## 首个可验收流程
 
@@ -18,7 +31,7 @@
 
 本项目负责 MCP 协议、BrowserMCP 版本兼容、EgoBackend、任务隔离与清理、受限工具和跨客户端测试。[Zerone App #251](https://github.com/zerone-agents/zerone-app/issues/251) 负责 App 设置、依赖检测、授权与接管界面、SDK 接入及端到端验收。
 
-优先验证 [BrowserMCP](https://github.com/jackwener/BrowserMCP) 与 [ego-lite](https://github.com/citrolabs/ego-lite)。OpenCLI 作为后续适配器来源。上游 0.0.44 仅正式导出 adapter-sdk，独立进程和上游接口的选择需验证。发布前评估许可证、分发方式及版本兼容性。
+当前接入 [BrowserMCP](https://github.com/jackwener/BrowserMCP) 与 [ego-lite](https://github.com/citrolabs/ego-lite)。OpenCLI 作为后续适配器来源。上游 0.0.44 仅正式导出 adapter-sdk，内部 Runtime 的兼容处理集中在 [runtime.ts](src/backend/runtime.ts)。
 
 ## 本地开发
 

@@ -1,0 +1,77 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
+import { beforeAll, expect, it } from 'vitest'
+
+beforeAll(() => {
+  execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.build.json'])
+}, 30000)
+
+function launch(entry = 'tests/fixtures/offline.mjs') {
+  const child = spawn(process.execPath, [entry], { env: {
+    ...process.env, EGO_BIN: '/missing/ego-browser', EGO_GRANTS: 'bilibili.video',
+  } })
+  const closed = once(child, 'close')
+  const stdout = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const stderr = createInterface({ input: child.stderr })[Symbol.asyncIterator]()
+  function send(method: string, params: object, id?: number) {
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params, id }) + '\n')
+  }
+  async function receive(id: number) {
+    const line = await stdout.next()
+    expect(line.done).toBe(false)
+    const message: unknown = JSON.parse(line.value)
+    expect(message).toMatchObject({ id, jsonrpc: '2.0' })
+    return message
+  }
+  async function diagnostic(pattern: RegExp) {
+    for (;;) {
+      const line = await stderr.next()
+      if (line.done) throw Error('missing diagnostic')
+      if (pattern.test(line.value)) return line.value
+    }
+  }
+  async function initialize() {
+    send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, 1)
+    await receive(1)
+    send('notifications/initialized', {})
+    send('tools/list', {}, 2)
+    return receive(2)
+  }
+  const search = (id: number, query: string) => send('tools/call', { name: 'bilibili.search', arguments: { query } }, id)
+  return { child, closed, send, receive, initialize, search, diagnostic }
+}
+
+it('keeps stdout clean and cancels only the selected request, including on EOF', async () => {
+  const { child, closed, send, receive, initialize, search, diagnostic } = launch()
+  try {
+    await initialize()
+    search(3, 'wait')
+    const id = (await diagnostic(/^waiting /)).split(' ')[1]
+    search(4, 'Python 入门')
+    expect(await receive(4)).toMatchObject({ result: { structuredContent: { status: 'ok' } } })
+    send('notifications/cancelled', { requestId: 3 })
+    expect(await diagnostic(new RegExp('released ' + id))).toContain(id)
+    search(5, 'Python 入门')
+    expect(await receive(5)).toMatchObject({ result: { structuredContent: { status: 'ok' } } })
+    search(6, 'wait')
+    const last = (await diagnostic(/^waiting /)).split(' ')[1]
+    child.stdin.end()
+    expect(await diagnostic(/^released /)).toContain(last)
+    expect(await closed).toEqual([0, null])
+  } finally { child.kill() }
+})
+
+it('restarts the actual executable after abnormal exit and diagnoses an unavailable browser', async () => {
+  const first = launch('dist/main.js')
+  try { await first.initialize() } finally { first.child.kill('SIGKILL') }
+  expect(await first.closed).toEqual([null, 'SIGKILL'])
+  const app = launch('dist/main.js')
+  try {
+    expect(await app.initialize()).toMatchObject({ result: { tools: [{ name: 'bilibili.video' }] } })
+    app.send('tools/call', { name: 'bilibili.video', arguments: { bvid: 'BV1Jgf6YvE8e' } }, 3)
+    expect(await app.receive(3)).toMatchObject({ result: { structuredContent: { code: 'browser_unavailable' } } })
+    app.child.stdin.end()
+    expect(await app.closed).toEqual([0, null])
+  } finally { app.child.kill() }
+})
