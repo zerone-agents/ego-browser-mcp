@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { Query } from '../adapters/types.js'
 import { Failure } from '../core/cancellation/deadline.js'
 import type { Task } from '../core/tasks/task.js'
+import { TaskSpaceHandle } from './task-space.js'
 import { scopedScript } from './scripts.js'
 import { collect } from './capture.js'
 import type { BrowserPage } from './bridge.js'
@@ -24,26 +25,19 @@ export async function ego(script: string, timeout: number, signal?: AbortSignal)
   throw new Failure('browser_unavailable')
 }
 
-const emit = 'const emit = value => console.log("MCP=" + JSON.stringify(value));'
 const response = z.object({
   status: z.number(), body: z.unknown().optional(),
   batch: z.object({ entries: z.array(z.unknown()), pending: z.array(z.unknown()) }).optional(),
 })
 
-export async function egoBackend(task: Task, run = ego): Promise<Query> {
-  const name = 'ego-mcp-' + task.id
-  let allocated: number | undefined
+export async function egoBackend(task: Task, run = ego, title = '站点查询'): Promise<Query> {
+  const handle = new TaskSpaceHandle(task.id, title, run)
   let handedOff = false
-  // Register by unique name before allocation, including failure before receipt of the ID.
-  task.own(name, async () => {
-    if (handedOff) return
-    const lookup = allocated ?? '(await listTaskSpaces()).find(s => s.name === ' + JSON.stringify(name) + ')?.id'
-    await run(emit + 'const id=' + lookup + '; if(id != null) await (await taskSpace(id)).finish({keep:[]}); emit(true)', 5000)
+  task.own('ego-mcp-' + task.id, async () => {
+    if (!handedOff) await handle.close()
   })
-  // Drain allocation even on cancellation so late spaces can be released by ID.
-  const space = z.int().positive().parse(await run(emit + 'emit((await taskSpace(' + JSON.stringify(name) + ')).spaceId)', Math.min(task.remaining(), 10000)))
-  allocated = space
-  const prefix = emit + 'const task=await taskSpace(' + space + '),page=task.page("p1");'
+  const space = await handle.start(task.remaining())
+  const prefix = handle.prefix('p1')
   const adapter = await browserRuntime(task, egoPage(task, run, prefix))
   return async (name, args) => {
     try {

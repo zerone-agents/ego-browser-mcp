@@ -324,3 +324,11 @@ it('keeps anonymous public searches when the preflight provides signing data', a
   expect(result).toMatchObject({ value: [{ title: 'public' }] })
   expect(p.fetchJson).toHaveBeenCalledTimes(2)
 })
+
+it('leaves a pre-existing space alone when the generated name is taken', async () => {
+  const run = vi.fn<typeof ego>().mockResolvedValue(null)
+  const result = await runTask(signal, 1000, task => egoBackend(task, run, 'Example Search'))
+  expect(result).toMatchObject({ error: { code: 'browser_unavailable' }, residual: [] })
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(run.mock.calls[0]?.[0]).toContain('MCP · Example Search · ')
+})

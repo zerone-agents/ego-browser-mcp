@@ -195,3 +195,10 @@ it('requires explicit server context before opening an isolated task', async () 
   for (const guild of ['@me', 'sample']) expect(await call(name, { guild })).toMatchObject({ status: 'ok' })
   await client.close()
 })
+
+it('names the space from adapter metadata without including the search query', async () => {
+  const { call, open, client } = await setup(async () => [])
+  await call(search, { query: 'private query' })
+  expect(open).toHaveBeenCalledWith(expect.anything(), 'Bilibili Search')
+  await client.close()
+})

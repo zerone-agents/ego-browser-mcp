@@ -16,11 +16,12 @@ console.log = console.info = console.debug = () => {}
 const { egoBackend } = await import('./backend/ego.js')
 const { createServer } = await import('./mcp/server.js')
 const { configuredGrants } = await import('./core/permissions/commands.js')
+const { origins } = await import('./browser/tools.js')
 const timeout = Number(process.env.EGO_TIMEOUT_MS ?? 30000)
 if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 300000) throw new Error('Invalid EGO_TIMEOUT_MS')
 const server = createServer(
   () => configuredGrants(process.env),
-  egoBackend, timeout,
+  (task, title) => egoBackend(task, undefined, title), timeout, { origins: () => origins(process.env) },
 )
 const close = () => { void server.close() }
 process.stdin.once('end', close)

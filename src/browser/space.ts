@@ -1,0 +1,104 @@
+import { z } from 'zod'
+import { TaskSpaceHandle } from '../backend/task-space.js'
+import { ego } from '../backend/ego.js'
+import { inspectPage, sensitive } from './page.js'
+import type { PageRequest } from './page.js'
+import type { deadline } from '../core/cancellation/deadline.js'
+
+export type Clock = ReturnType<typeof deadline>
+const tab = z.string().regex(/^p[1-9]\d*$/)
+const view = z
+  .object({
+    blocked: z.enum(['login', 'verification', 'origin']).optional(),
+    error: z.enum(['stale_ref', 'invalid_arguments']).optional(),
+    applied: z.literal(true).optional(),
+    items: z
+      .array(
+        z.object({ name: z.string(), role: z.string(), ref: z.uuid().optional(), filled: z.boolean().optional() }),
+      )
+      .optional(),
+    image: z.base64().optional(),
+  })
+  .refine((r) => r.blocked || r.error || r.applied || r.items)
+
+export class Space {
+  private id?: number
+  private readonly handle: TaskSpaceHandle
+  private readonly tabs = new Set(['p1'])
+  private active = 'p1'
+  constructor(
+    id: string,
+    title: string,
+    private readonly run = ego,
+  ) {
+    this.handle = new TaskSpaceHandle(id, title, run)
+  }
+
+  async start(clock: Clock) {
+    // Drain creation even if cancelled. close() can also find a late space by its unique name.
+    this.id = await this.handle.start(clock.remaining())
+  }
+
+  private async command(clock: Clock, script: string) {
+    return this.run(this.handle.prefix(this.active) + script, clock.remaining(), clock.signal)
+  }
+
+  async navigate(clock: Clock, url: string) {
+    await this.command(clock, 'await page.goto(' + JSON.stringify(url) + ');emit(true)')
+  }
+
+  async inspect(clock: Clock, data: PageRequest) {
+    const expression =
+      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ')'
+    return view.parse(
+      await this.command(
+        clock,
+        `
+      const {frameTree}=await page.cdp("Page.getFrameTree")
+      const {executionContextId:contextId}=await page.cdp("Page.createIsolatedWorld",{
+        frameId:frameTree.frame.id,worldName:"ego-mcp-controls"})
+      const {result}=await page.cdp("Runtime.evaluate",{contextId,returnByValue:true,
+        expression:${JSON.stringify(expression)}})
+      emit(result.value)`,
+      ),
+    )
+  }
+
+  async handoff(clock: Clock) {
+    await this.command(clock, 'await task.handOff();emit(true)')
+    return this.id
+  }
+
+  async resume(clock: Clock) {
+    await this.command(clock, 'await task.waitForControl({timeout:2000});emit(true)')
+  }
+
+  list() {
+    return { spaceName: this.handle.name, active: this.active, tabs: [...this.tabs] }
+  }
+
+  prepareChange(mode: 'new' | 'switch' | 'close', label?: string) {
+    if (mode === 'new') {
+      if (label || this.tabs.size >= 8) return
+      return async (clock: Clock) => {
+        this.active = tab.parse(await this.command(clock, 'emit((await task.newPage()).label)'))
+        this.tabs.add(this.active)
+      }
+    }
+    if (!label || !this.tabs.has(label)) return
+    if (mode === 'switch')
+      return async () => {
+        this.active = label
+      }
+    if (this.tabs.size === 1) return
+    return async (clock: Clock) => {
+      await this.command(clock, 'await task.page(' + JSON.stringify(label) + ').close();emit(true)')
+      this.tabs.delete(label)
+      if (this.active === label) this.active = [...this.tabs][0] ?? 'p1'
+    }
+  }
+
+  async close() {
+    await this.handle.close()
+  }
+}
