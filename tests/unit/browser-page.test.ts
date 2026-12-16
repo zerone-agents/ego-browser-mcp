@@ -249,6 +249,9 @@ it.each([
   ['P', '启用双重验证后，登录时会要求输入验证码。'],
   ['H2', 'Two-factor authentication settings'],
   ['H2', '登录通知'],
+  ['LABEL', '允许扫码登录'],
+  ['LABEL', 'Enable sign in with Google'],
+  ['LABEL', 'Require CAPTCHA for login'],
 ])('allows a settings %s with static text %s', (tagName, innerText) => {
   const { inspect, prompts, settings } = fixture()
   settings.title = 'Package settings'
@@ -268,4 +271,30 @@ it.each([
   const { inspect, prompts } = fixture()
   prompts.push(Object.assign(new Element(), { tagName, innerText }))
   expect(inspect()).toEqual({ blocked })
+})
+
+it.each([
+  ['请扫码登录', 'login'],
+  ['登录以继续', 'login'],
+  ['Sign in with Google', 'login'],
+  ['Log in with your organization', 'login'],
+  ['Enter your 2FA code', 'verification'],
+  ['Enter your one-time password', 'verification'],
+  ['Please complete the CAPTCHA', 'verification'],
+  ['Solve the captcha to continue', 'verification'],
+  ['Enter your MFA code', 'verification'],
+])('blocks a standalone heading "%s" even without password or OTP fields', (innerText, blocked) => {
+  const { inspect, field, save, prompts, settings } = fixture()
+  settings.title = 'Account'
+  const snapshot = inspect().items
+  const button = snapshot?.[2]?.ref
+  const input = snapshot?.[1]?.ref
+  if (!button || !input) throw Error('missing references')
+  prompts.push(Object.assign(new Element(), { tagName: 'H2', innerText }))
+  expect(inspect({ action: 'guard' })).toEqual({ blocked })
+  expect(inspect()).toEqual({ blocked })
+  expect(inspect({ action: 'click', ref: button })).toEqual({ blocked })
+  expect(inspect({ action: 'fill', ref: input, value: 'changed' })).toEqual({ blocked })
+  expect(save.click).not.toHaveBeenCalled()
+  expect(field.value).toBe('')
 })

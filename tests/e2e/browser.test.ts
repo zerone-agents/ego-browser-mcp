@@ -26,6 +26,9 @@ const html = `<!doctype html><title>Package settings</title>
 it('reviews an isolated npm publishing form across browser calls without submitting', async () => {
   let closed = false
   let manual = false
+  // In the automated run, change only the fixture heading before the next
+  // inspection. The actual isolated-world detector and MCP session run unchanged.
+  let nextHeading: string | undefined
   const interactive = process.env.EGO_MANUAL_HANDOFF === '1'
   const run: typeof ego = async (script, timeout, signal) => {
     // Without a human test operator, simulate only the two control-gate
@@ -48,6 +51,15 @@ it('reviews an isolated npm publishing form across browser calls without submitt
           frameId:(await page.cdp("Page.getFrameTree")).frameTree.frame.id,html:${JSON.stringify(html)}
         });emit(true)`,
       )
+    }
+    if (nextHeading && script.includes('Runtime.evaluate')) {
+      script = script.replace(
+        'const {frameTree}',
+        `
+        await page.evaluate(text => { document.querySelector("h2").innerText = text }, ${JSON.stringify(nextHeading)})
+        const {frameTree}`,
+      )
+      nextHeading = undefined
     }
     const result = await ego(script, timeout, signal)
     if (script.includes('.finish(')) closed = true
@@ -85,6 +97,8 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     const view = z
       .object({
         code: z.string().nullable(),
+        status: z.string(),
+        handoffSpaceId: z.number().optional(),
         sessionId: z.uuid().optional(),
         items: z
           .array(z.object({ name: z.string(), ref: z.uuid().optional(), filled: z.boolean().optional() }))
@@ -92,11 +106,32 @@ it('reviews an isolated npm publishing form across browser calls without submitt
       })
       .parse(response.structuredContent)
     expect(view.code).toBe(code)
+    if (code === 'verification' || code === 'login') {
+      expect(view.status).toBe('handoff')
+      expect(view.handoffSpaceId).toBeDefined()
+    }
     sessionId ??= view.sessionId
     return view.items ?? []
   }
   try {
-    const start = await call('open', { url: origin + '/', title: 'npm 发布配置' })
+    if (!interactive) nextHeading = '请扫码登录'
+    let start = await call('open', { url: origin + '/', title: 'npm 发布配置' }, interactive ? null : 'login')
+    if (!interactive) {
+      await call('snapshot', {}, 'paused')
+      nextHeading = 'Enter your 2FA code'
+      await call('resume', {}, 'verification')
+      nextHeading = 'Review settings'
+      start = await call('resume')
+      nextHeading = 'Please complete the CAPTCHA'
+      await call(
+        'click',
+        { ref: start.find((item) => item.name === 'Trusted Publisher')?.ref, impact: 'Show settings' },
+        'verification',
+      )
+      nextHeading = 'Review settings'
+      start = await call('resume')
+      expect(start.some((item) => item.name === 'Repository')).toBe(false)
+    }
     expect(start).toContainEqual({ name: 'Review settings' })
     await call('click', {
       ref: start.find((item) => item.name === 'Trusted Publisher')?.ref,

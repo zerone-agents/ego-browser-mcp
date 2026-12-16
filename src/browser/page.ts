@@ -32,27 +32,38 @@ export function inspectPage(
   const challengeTitle =
     /^(?:captcha|two[ -]?(?:factor|step)(?: authentication| verification)?|2fa|mfa|verification|security check|identity verification|二次验证|两步验证|身份验证|人机验证|安全验证|双重验证|风控)(?:$|\s+[|–—-]\s+)/i
   const loginTitle = /^(?:sign[ -]?in|log[ -]?in|登录)(?:$|\s+[|–—-]\s+)/i
-  const challengeRequest =
-    /(?:verification|authentication|2fa|mfa) (?:is )?required|verify (?:your|that you)|(?:enter|provide|type) (?:the |your |a )?(?:\d+[ -]digit )?(?:(?:verification|authentication|authenticator|security|login|one[ -]?time) )?code\b|access denied|too many requests|访问受限|请求过于频繁|^(?:请|需要|必须)?(?:先)?(?:完成|输入|进行|通过).{0,12}(?:验证码|验证|动态口令|动态密码)/i
-  const loginRequest =
-    /(?:sign[ -]?in|log[ -]?in) (?:is )?required|^please (?:sign[ -]?in|log[ -]?in)\b|^(?:sign[ -]?in|log[ -]?in) to\b|^(?:请|需要|必须)(?:先|重新)?登录|^登录后(?:继续|才可)/i
+  // Match instructions as a verb and its object, rather than treating every
+  // mention of a provider, code or CAPTCHA as an active challenge.
+  const challengeRequests = [
+    /(?:verification|authentication|2fa|mfa) (?:is )?required|verify (?:your|that you)|access denied|too many requests/i,
+    /(?:enter|provide|type) (?:the |your |a )?(?:\d+[ -]digit )?(?:(?:verification|authentication|authenticator|security|login|2fa|mfa|two[ -]factor|one[ -]time) )?(?:code|passcode|otp)\b|(?:enter|provide|type) (?:the |your |a )?one[ -]time password\b/i,
+    /^(?:please |you must )?(?:complete|solve|pass) (?:the |this |a )?captcha\b/i,
+    /访问受限|请求过于频繁|^(?:请|需要|必须)?(?:先)?(?:完成|输入|进行|通过).{0,12}(?:验证码|验证|动态口令|动态密码)/,
+  ]
+  const loginRequests = [
+    /^(?:please )?enter your password\b/i,
+    /(?:sign[ -]?in|log[ -]?in) (?:is )?required|^please (?:sign[ -]?in|log[ -]?in)\b|^(?:sign[ -]?in|log[ -]?in) (?:to|with|using|via)\b/i,
+    /^(?:请|需要|必须)(?:先|重新)?(?:扫码|扫描二维码)?登录|^扫码登录|^登录(?:以|后)(?:继续|才可)/,
+  ]
+  const matchesRequest = (text: string, patterns: RegExp[]) => patterns.some((pattern) => pattern.test(text))
   const codeLabel =
     /^(?:(?:authentication|authenticator|security|verification|login|one[ -]?time|2fa|mfa)[ -]?(?:code|password)|otp|(?:短信|动态|手机|邮箱)?验证码|动态口令)[\s:：*]*$/i
   const prompts = document.querySelectorAll<HTMLElement>(
     'h1,h2,h3,h4,h5,h6,[role=heading],[role=dialog],legend,label,form p,[role=alert],input[placeholder],input[aria-label]',
   )
-  const headings = [document.title.trim()]
+  const normalize = (text: string) => text.trim().replace(/\s+/g, ' ')
+  const headings = [normalize(document.title)]
   const messages = [...headings]
   let codeField = false
   for (const node of Array.from(prompts)) {
     if (!visible(node)) continue
-    const text = (node.innerText ?? '').trim()
+    const text = normalize(node.innerText ?? '')
     if (/^H[1-6]$/.test(node.tagName) || ['heading', 'dialog', 'alert'].includes(node.getAttribute('role') ?? ''))
       headings.push(text)
     const parts = [text, node.getAttribute('placeholder') ?? '', node.getAttribute('aria-label') ?? '']
     if (node.tagName === 'LABEL' || node.tagName === 'INPUT')
       codeField ||= parts.some((part) => codeLabel.test(part.trim()))
-    messages.push(...parts.filter(Boolean))
+    messages.push(...parts.filter(Boolean).map(normalize))
   }
   const status = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)
     ?.responseStatus
@@ -60,7 +71,7 @@ export function inspectPage(
   if (
     codeField ||
     headings.some((text) => challengeTitle.test(text) || codeLabel.test(text)) ||
-    messages.some((text) => challengeRequest.test(text)) ||
+    messages.some((text) => matchesRequest(text, challengeRequests)) ||
     shown('iframe[src*="captcha"],[id*="captcha"]') ||
     shown(
       'input:is([autocomplete="one-time-code"],[name*="otp" i],[name*="2fa" i]):not([type=checkbox],[type=radio],[type=button],[type=submit])',
@@ -70,7 +81,7 @@ export function inspectPage(
     return { blocked: 'verification' }
   if (
     headings.some((text) => loginTitle.test(text)) ||
-    messages.some((text) => loginRequest.test(text)) ||
+    messages.some((text) => matchesRequest(text, loginRequests)) ||
     status === 401 ||
     shown('input[type=password]')
   )
