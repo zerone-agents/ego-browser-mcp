@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { Template } from '../backend/scripts.js'
 import { capabilityProbe } from '../backend/capabilities.js'
 import { loadRuntime, readManifest } from '../backend/upstream.js'
 import { Failure } from '../core/cancellation/deadline.js'
@@ -19,6 +20,8 @@ export interface Tool {
   description: string
   schema: z.ZodObject
   scripts: ReadonlySet<string>
+  templates: Template[]
+  cookies: ReadonlySet<string>
 }
 
 const { dir, argsToShape, validateArgDefinitions } = await loadRuntime()
@@ -32,7 +35,7 @@ export function discover(sites: Record<string, Record<string, unknown>>, probe =
       const meta = descriptor.safeParse(raw).data
       if (!meta) continue
       const name = site + '.' + command
-      const { scripts, unsupported } = probe(site, command)
+      const { scripts, templates, cookies, unsupported } = probe(site, command)
       if (unsupported.size) {
         excluded.set(name, [...unsupported])
         continue
@@ -48,7 +51,7 @@ export function discover(sites: Record<string, Record<string, unknown>>, probe =
           }
         }
         const schema = z.strictObject(shape)
-        tools.set(name, { site, command, domain: meta.domain, description: meta.description, schema, scripts })
+        tools.set(name, { site, command, domain: meta.domain, description: meta.description, schema, scripts, templates, cookies })
       } catch { excluded.set(name, ['invalid schema']) }
     }
   }

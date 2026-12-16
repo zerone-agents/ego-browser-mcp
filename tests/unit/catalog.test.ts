@@ -21,9 +21,11 @@ it('discovers a new site using only the upstream metadata and browser capabiliti
 })
 
 it('tracks requirements in imported helpers without assuming all exports are used', () => {
-  expect(excluded.get('discord.channels')).toContain('tab.network')
-  expect(excluded.get('linkedin.company')).toContain('tab.cookie')
-  expect(excluded.get('reddit.read')).toContain('fetch options')
+  expect([...excluded]).toEqual([])
+  expect(catalog.size).toBe(103)
+  expect(catalog.has('discord.channels')).toBe(true)
+  expect(catalog.has('linkedin.company')).toBe(true)
+  expect(catalog.has('reddit.read')).toBe(true)
   expect(catalog.has('reddit.subreddit-info')).toBe(true)
   expect(catalog.has('bilibili.popular')).toBe(true)
   expect(catalog.get('twitter.trending')?.scripts.size).toBe(1)
@@ -31,8 +33,8 @@ it('tracks requirements in imported helpers without assuming all exports are use
 })
 
 it.each([
-  "tab.fetchJson('/x', {method: 'POST'})", "tab.evaluate(args.script)", "tab.evaluate('document.cookie')",
-  "tab['click']()", 'tab.network.start()', 'tab.cookie("session")', 'tab.reload()',
+  "tab.fetchJson('/x', {method: 'DELETE'})", "tab.evaluate(args.script)", "tab.evaluate('document.cookie')",
+  "tab['click']()", 'tab.network.stop()', 'tab.cookie(args.name)', 'tab.act({action:"click"})',
 ])('rejects unsupported capabilities in an imported helper: %s', expression => {
   const probe = capabilityProbe('/adapters', file => file.endsWith('_shared.js')
     ? 'export function load(tab, args) { return ' + expression + ' }'

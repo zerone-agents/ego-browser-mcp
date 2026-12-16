@@ -29,12 +29,12 @@ it('handles a missing CLI, a cancelled CLI and a missing receipt', async () => {
   await expect(ego('', 1000, signal)).rejects.toThrow('browser_unavailable')
   await expect(ego('', 1000, AbortSignal.abort())).rejects.toThrow()
   vi.stubEnv('EGO_BIN', '/bin/echo')
-  await expect(ego('x', 1000)).rejects.toThrow('browser_unavailable')
-  expect(await ego('x\nMCP=77', 1000)).toBe(77)
+  await expect(ego('x\nMCP=77', 1000)).rejects.toThrow('browser_unavailable')
 })
 
 function mockPage(body: unknown) {
   return {
+    cookies: vi.fn(), start: vi.fn(), capture: vi.fn(), reload: vi.fn(),
     goto: vi.fn(async (url: string) => url),
     evaluate: vi.fn(async (script: string) => script.includes('document.readyState')
       ? { href: 'https://example.org', chars: 2000 } : 'Title'),
@@ -104,7 +104,7 @@ it('releases the space if browser handoff fails, preserving the challenge', asyn
 it.each([
   ['frontpage', '/r/all.json'], ['popular', '/r/popular.json'], ['hot', '/hot.json'],
   ['search', '/r/test/search.json'], ['subreddit', '/r/test/new.json'],
-])('executes built-in reddit.%s through the GET-only page backend', async (command, path) => {
+])('executes built-in reddit.%s through the page backend', async (command, path) => {
   const run = vi.fn<typeof ego>()
     .mockResolvedValueOnce(8)
     .mockResolvedValueOnce({ status: 200, body: 'https://www.reddit.com/' })
@@ -190,4 +190,86 @@ it('preserves unknown metadata instead of substituting one part and zero seconds
   expect(await read({ bvid }, { bvid })).toMatchObject({ value: [{ bvid, author: null, duration_s: null, parts: null }] })
   expect(await read({ bvid, videos: 1, duration: 240, pages: [{ page: 1, cid: 1 }] }, { bvid, page: 1 }))
     .toMatchObject({ value: [{ duration_s: null, parts: 1 }] })
+})
+
+it('passes only named cookie context to the pinned adapter and keeps it out of results', async () => {
+  const p = mockPage({ elements: [{ entityUrn: 'urn:li:company:1', name: 'Sample' }] })
+  p.cookies.mockResolvedValue([{ name: 'JSESSIONID', value: 'fixture-only' }])
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, p))('linkedin.company', { company: 'sample' }))
+  expect(p.cookies).toHaveBeenCalledWith('linkedin.com', ['JSESSIONID'])
+  expect(p.fetchJson).toHaveBeenCalledWith(expect.any(String), 'linkedin.com',
+    expect.objectContaining({ headers: expect.objectContaining({ 'csrf-token': 'fixture-only' }) }))
+  expect(result).toMatchObject({ value: [{ name: 'Sample' }] })
+  expect(JSON.stringify(result)).not.toContain('fixture-only')
+})
+
+it('supports the real upstream network cursor before and after navigation', async () => {
+  const p = mockPage([{ id: '1', name: 'Example' }])
+  p.capture.mockResolvedValueOnce([]).mockResolvedValueOnce([{ url: 'https://discord.com/api/test',
+    requestId: 'example', requestHeaders: { authorization: 'fixture-only' } }]).mockResolvedValue([])
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, p))('discord.servers', {}))
+  expect(result).toMatchObject({ value: [{ name: 'Example' }] })
+  expect(JSON.stringify(result)).not.toContain('fixture-only')
+  expect(p.start).toHaveBeenCalledWith('discord.com', '/api/')
+})
+
+it('supports upstream constant extraction and scroll without offering clicks', async () => {
+  const p = mockPage(null)
+  let count = 0
+  const evaluate = vi.fn(async (script: string) => script.includes('UserCell')
+    ? [{ screen_name: String(++count) }] : p.evaluate(script))
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, { ...p, evaluate }))('twitter.followers', { user: 'example', limit: 2 }))
+  expect(result).toMatchObject({ value: [{ screen_name: '1' }, { screen_name: '2' }] })
+  expect(evaluate).toHaveBeenCalledWith('window.scrollBy(0,1200)', 'x.com')
+})
+
+it('runs an upstream read-only POST and a JSON-encoded data slot with an embedded helper', async () => {
+  const p = mockPage([null, null, [[['^i', 1, 2]]]])
+  const names = ['content-type','x-framework-xsrf-token','x-gmail-btai','x-gmail-storage-request','x-google-btd']
+  p.capture.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+    url: 'https://mail.google.com/sync/u/0/i/bv?test', method: 'POST', responseStatus: 200,
+    requestHeaders: Object.fromEntries(names.map(key => [key,'fixture'])),
+    requestBodyPreview: JSON.stringify([[0,0,0,'in:anywhere']]),
+  }]).mockResolvedValue([])
+  const evaluate = async (script: string) => script.includes('parseBootstrapUserLabels') ? [] : p.evaluate(script)
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, { ...p, evaluate }))('gmail.labels', { account: 0 }))
+  expect(p.fetchJson).toHaveBeenCalledWith('https://mail.google.com/sync/u/0/i/s?test','mail.google.com',
+    expect.objectContaining({ method: 'POST', body: [] }))
+  expect(result).toMatchObject({ value: [{ name: 'Inbox', unreadCount: 1, totalCount: 2 }] })
+})
+
+it('matches pinned module names and serialized form data through actual upstream code', async () => {
+  const p = mockPage(null)
+  const id = '12345678901'
+  const user = { id, name: 'Example', url: 'https://www.facebook.com/example' }
+  p.capture.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+    url: 'https://www.facebook.com/api/graphql/', method: 'POST', requestBodyPreview: 'example=1',
+  }]).mockResolvedValue([])
+  const evaluate = async (script: string) => {
+    if (script.includes('providedVariables')) return { id: '123', provided: {} }
+    if (script.includes('fetch(')) return { data: { user: { profile_header_renderer: { user } } } }
+    return p.evaluate(script)
+  }
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, { ...p, evaluate }))('facebook.profile', { username: id }))
+  expect(result).toMatchObject({ value: [{ name: 'Example' }] })
+})
+
+it('matches the upstream serialized function and reads the network response timeline', async () => {
+  const p = mockPage(null)
+  const instructions = [{ type: 'TimelineTerminateTimeline', direction: 'Bottom' }]
+  const responsePreview = JSON.stringify({ data: { search_by_raw_query: { search_timeline: { timeline: { instructions } } } } })
+  p.capture.mockResolvedValueOnce([{
+    url: 'https://x.com/i/api/graphql/sample/SearchTimeline', requestId: 'sample', timestamp: 2,
+    requestBodyPreview: JSON.stringify({ rawQuery: 'example', product: 'Top' }), responseStatus: 200, responsePreview,
+  }]).mockResolvedValue([])
+  const evaluate = async (script: string) => script.includes('performance.timeOrigin')
+    ? { url: 'https://x.com/search?q=example', document: 1 } : p.evaluate(script)
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, { ...p, evaluate }))('twitter.search', { query: 'example' }))
+  expect(result).toMatchObject({ value: [] })
 })

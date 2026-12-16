@@ -24,10 +24,10 @@ async function setup(read: Query, grants = new Set([search, video])) {
 }
 
 it('filters unsupported and write commands, checks grants again before dispatch', async () => {
-  const { client, call, open, grants } = await setup(async () => [], new Set([search, 'reddit.reply', 'discord.goto']))
+  const { client, call, open, grants } = await setup(async () => [], new Set([search, 'reddit.reply', 'example.unknown']))
   const tools = (await client.listTools()).tools
   expect(tools).toMatchObject([{ name: search, inputSchema: { required: ['query'], additionalProperties: false } }])
-  for (const name of ['click','eval','register','bilibili.follow','__proto__','reddit.reply','discord.goto']) {
+  for (const name of ['click','eval','register','bilibili.follow','__proto__','reddit.reply','example.unknown']) {
     expect(await call(name, {})).toMatchObject({ code: 'unknown_tool' })
   }
   for (const args of [{}, { query: '  ' }, { ...query, compare: true }, { ...query, type: 'unknown' }, { ...query, script: 'alert()' }]) {
@@ -141,4 +141,30 @@ it('does not continue past a challenge', async () => {
   const { client } = await setup(read)
   await expect(compare(client, 'test')).rejects.toMatchObject({ code: 'verification', action: expect.any(String) })
   expect(read).toHaveBeenCalledTimes(3)
+})
+
+it('can list every read command together, then immediately revoke all grants', async () => {
+  const { readManifest } = await import('../../src/backend/upstream.js')
+  const entries = Object.entries(await readManifest()).flatMap(([site, commands]) =>
+    Object.entries(commands).map(([name, meta]) => ({
+      name: site + '.' + name, read: !!meta && typeof meta === 'object' && 'access' in meta && meta.access === 'read',
+    })))
+  expect(entries).toHaveLength(149)
+  const expected = entries.filter(item => item.read).map(item => item.name)
+  expect(expected).toHaveLength(103)
+  const { client, grants, open, call } = await setup(async name => [{ name }], new Set(entries.map(item => item.name)))
+  const { tools } = await client.listTools()
+  expect(tools.map(tool => tool.name)).toEqual(expected)
+  expect(tools.every(tool => tool.annotations?.readOnlyHint)).toBe(true)
+  for (const { name, inputSchema } of tools) {
+    const args = Object.fromEntries((inputSchema.required ?? []).map(key => [key, 'sample']))
+    expect(await call(name, args), name).toMatchObject({ status: 'ok', data: [{ name }] })
+  }
+  expect(open).toHaveBeenCalledTimes(103)
+  open.mockClear()
+  grants.clear()
+  expect((await client.listTools()).tools).toEqual([])
+  expect(await call('gmail.labels', {})).toMatchObject({ code: 'permission_denied' })
+  expect(open).not.toHaveBeenCalled()
+  await client.close()
 })
