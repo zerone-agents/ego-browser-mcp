@@ -92,3 +92,19 @@ it('does not activate previously ignored grants without explicit migration', asy
     } finally { app.child.stdin.end(); await app.closed }
   }
 })
+
+it('rejects page-dependent arguments over stdio before contacting ego-lite', async () => {
+  const app = launch('dist/main.js', '', 'discord.channels,twitter.search')
+  try {
+    await app.initialize()
+    for (const [id, name, args] of [
+      [3, 'twitter.search', { query: 'test', cursor: 'stale' }],
+      [4, 'discord.channels', {}],
+    ] as const) {
+      app.send('tools/call', { name, arguments: args }, id)
+      const reply = await app.receive(id)
+      expect(reply).toMatchObject({ result: { structuredContent: { status: 'error', code: 'invalid_arguments', path: [] } } })
+      expect(reply).not.toHaveProperty('result.structuredContent.handoffSpaceId')
+    }
+  } finally { app.child.stdin.end(); await app.closed }
+})

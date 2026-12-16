@@ -14,6 +14,14 @@ diff --git a/adapters/bilibili/_shared.js b/adapters/bilibili/_shared.js
 +    if (res.code === -101) throw errors.auth('Login required');
 +    if (res.code === -404) throw errors.empty();
      if (isAuthLike(res.code, res.message)) throw errors.auth(`Bilibili: ${res.message || 'not logged in'} (${res.code})`);
+@@ -76,3 +81,6 @@
+   const res = await tab.fetchJson('https://api.bilibili.com/x/web-interface/nav');
+-  return res && typeof res === 'object' ? res : {};
++  // Anonymous public searches can still use nav's signing data.
++  const image = res?.data?.wbi_img;
++  if (res?.code !== -101 || !image?.img_url || !image?.sub_url) unwrap(res, 'nav');
++  return res;
+ }
 diff --git a/adapters/bilibili/video.js b/adapters/bilibili/video.js
 --- a/adapters/bilibili/video.js
 +++ b/adapters/bilibili/video.js
@@ -51,3 +59,26 @@ diff --git a/adapters/manifest.json b/adapters/manifest.json
              "type": "int",
 +            "min": 1,
              "help": "Multi-part (分P) selection, 1-based. Returns that part's title/cid/duration. Omit for the whole video (P1)."
+@@ -426,3 +427,4 @@
+             "type": "string",
+-            "help": "Server ID or name; defaults to the current server"
++            "required": true,
++            "help": "Server ID or name, or @me for direct messages"
+           }
+@@ -3267,3 +3269,3 @@
+       "search": {
+-        "description": "Search X/Twitter through its signed-in web UI. Continue nextCursor before navigating or starting another search. t.co links are expanded (see links).",
++        "description": "Search X/Twitter through its signed-in web UI. Each call starts a fresh search. Pagination requires the original page and is unavailable. t.co links are expanded (see links).",
+         "access": "read",
+@@ -3273,2 +3275,3 @@
+           "paginated": true,
++          "cursorScope": "page",
+           "description": "Tweets in UI order, deduplicated by ID. nextCursor continues this live search from retained Network evidence; it expires on navigation, host restart, or evidence eviction. An empty rows array means a verified empty or exhausted timeline."
+diff --git a/adapters/discord/channels.js b/adapters/discord/channels.js
+--- a/adapters/discord/channels.js
++++ b/adapters/discord/channels.js
+@@ -7,3 +7,3 @@
+   result: { kind: 'rows', description: 'Channels' },
+-  args: [{ name: 'guild', type: 'string', help: 'Server ID or name; defaults to the current server' }],
++  args: [{ name: 'guild', type: 'string', required: true, help: 'Server ID or name, or @me for direct messages' }],
+   async run({ tab, args }) {

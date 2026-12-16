@@ -10,6 +10,7 @@ const descriptor = z.object({
   access: z.literal('read'),
   description: z.string().min(1),
   domain: z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/),
+  result: z.object({ cursorScope: z.enum(['page', 'portable']).optional() }).optional(),
   args: z.array(z.object({ name: identifier, default: z.unknown().optional() }).passthrough()).default([]),
 })
 
@@ -18,6 +19,7 @@ export interface Tool {
   command: string
   domain: string
   description: string
+  pageBoundCursor: boolean
   schema: z.ZodObject
   scripts: ReadonlySet<string>
   templates: Template[]
@@ -50,8 +52,12 @@ export function discover(sites: Record<string, Record<string, unknown>>, probe =
             shape[arg.name] = field.refine(value => typeof value === 'string' && !!value.trim(), 'Required')
           }
         }
+        // A TaskSpace and its network log are released after each call.
+        const pageBoundCursor = meta.result?.cursorScope === 'page'
+        if (pageBoundCursor) delete shape.cursor
         const schema = z.strictObject(shape)
-        tools.set(name, { site, command, domain: meta.domain, description: meta.description, schema, scripts, templates, cookies })
+        tools.set(name, { site, command, domain: meta.domain, description: meta.description,
+          pageBoundCursor, schema, scripts, templates, cookies })
       } catch { excluded.set(name, ['invalid schema']) }
     }
   }
@@ -66,11 +72,14 @@ export function resolveTool(name: string) {
   return tool
 }
 
-export function recordResult(response: unknown, out: Report) {
+export function recordResult(response: unknown, out: Report, tool: Tool) {
   const page = z.object({ rows: z.array(z.unknown()), nextCursor: z.string().optional() }).safeParse(response)
   if (page.success) {
     out.data = page.data.rows
-    if (page.data.nextCursor) out.nextCursor = page.data.nextCursor
+    if (page.data.nextCursor) {
+      if (tool.pageBoundCursor) out.gaps.push('page_bound_cursor')
+      else out.nextCursor = page.data.nextCursor
+    }
   } else {
     out.data = Array.isArray(response) ? response : [response]
   }

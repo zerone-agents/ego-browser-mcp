@@ -43,7 +43,7 @@ export function createServer(grants: () => ReadonlySet<string>, open: (task: Tas
       console.error(JSON.stringify({ taskId: context.id, dispatch: params.name }))
       const response = await query(params.name, parsed.data)
       context.remaining()
-      recordResult(response, out)
+      recordResult(response, out, tool)
     })
     const code = 'error' in task ? task.error.code : task.residual.length ? 'cleanup_failed' : null
     const action = code && actions[code]

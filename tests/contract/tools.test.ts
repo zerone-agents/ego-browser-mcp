@@ -168,3 +168,30 @@ it('can list every read command together, then immediately revoke all grants', a
   expect(open).not.toHaveBeenCalled()
   await client.close()
 })
+
+it('does not advertise or accept a cursor that requires the previous task page', async () => {
+  const name = 'twitter.search'
+  const { client, call, open } = await setup(async () => ({ rows: [{ title: 'one' }], nextCursor: 'page-only' }), new Set([name]))
+  const [tool] = (await client.listTools()).tools
+  const first = await call(name, query)
+  const second = await call(name, { ...query, cursor: 'page-only' })
+  expect(first).toMatchObject({ status: 'ok', data: [{ title: 'one' }], gaps: ['page_bound_cursor'] })
+  expect(first).not.toHaveProperty('nextCursor')
+  expect(tool?.inputSchema.properties).not.toHaveProperty('cursor')
+  expect(tool?.description).not.toContain('nextCursor')
+  expect(second).toMatchObject({ status: 'error', code: 'invalid_arguments' })
+  expect(open).toHaveBeenCalledOnce()
+  await client.close()
+})
+
+it('requires explicit server context before opening an isolated task', async () => {
+  const name = 'discord.channels'
+  const { client, call, open } = await setup(async () => [{ id: '1' }], new Set([name]))
+  for (const args of [{}, { guild: '' }, { guild: '  ' }]) {
+    expect(await call(name, args)).toMatchObject({ code: 'invalid_arguments' })
+  }
+  expect(open).not.toHaveBeenCalled()
+  expect((await client.listTools()).tools[0]?.inputSchema.required).toContain('guild')
+  for (const guild of ['@me', 'sample']) expect(await call(name, { guild })).toMatchObject({ status: 'ok' })
+  await client.close()
+})

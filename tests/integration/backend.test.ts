@@ -273,3 +273,30 @@ it('matches the upstream serialized function and reads the network response time
     (await browserRuntime(task, { ...p, evaluate }))('twitter.search', { query: 'example' }))
   expect(result).toMatchObject({ value: [] })
 })
+
+it.each([[-352, 'verification'], [-412, 'verification'], [-403, 'permission_denied'], [-101, 'login']] as const)(
+  'stops at a blocked search preflight (%i) and hands off the task page', async (code, expected) => {
+    const run = vi.fn<typeof ego>().mockImplementation(async script => {
+      if (script.includes('spaceId')) return 17
+      if (script.includes('page.goto')) return { status: 200, body: 'https://www.bilibili.com/' }
+      if (script.includes('/nav')) return { status: 200, body: { code, message: 'blocked' } }
+      if (script.includes('/search/type')) return { status: 200, body: { code: 0, data: { result: [{ title: 'unexpected' }] } } }
+      if (script.includes('handOff') || script.includes('finish')) return true
+      return { status: 200, body: { href: 'https://www.bilibili.com/', chars: 2000 } }
+    })
+    const result = await runTask(signal, 5000, async task =>
+      (await egoBackend(task, run))('bilibili.search', { query: 'sample' }))
+    expect(run.mock.calls.filter(([script]) => script.includes('await fetch('))).toHaveLength(1)
+    expect(run.mock.calls.some(([script]) => script.includes('/search/type') || script.includes('finish'))).toBe(false)
+    expect(run.mock.calls.filter(([script]) => script.includes('handOff'))).toHaveLength(1)
+    expect(result).toMatchObject({ error: { code: expected }, handoffSpaceId: 17, residual: [] })
+  })
+
+it('keeps anonymous public searches when the preflight provides signing data', async () => {
+  const p = mockPage({ code: 0, data: { result: [{ title: 'public' }] } })
+  p.fetchJson.mockResolvedValueOnce({ code: -101, data: { wbi_img: { img_url: 'a.png', sub_url: 'b.png' } } })
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, p))('bilibili.search', { query: 'sample' }))
+  expect(result).toMatchObject({ value: [{ title: 'public' }] })
+  expect(p.fetchJson).toHaveBeenCalledTimes(2)
+})
