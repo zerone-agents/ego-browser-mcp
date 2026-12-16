@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { Failure } from '../core/cancellation/deadline.js'
+import { metadata as distribution, packageRoot } from '../package.js'
 
 interface Runtime {
   init(): Promise<void>
@@ -22,7 +23,11 @@ export async function loadRuntime(root?: URL) {
     if (typeof schema.argsToShape !== 'function' || typeof schema.validateArgDefinitions !== 'function') throw Error()
     const argsToShape: (args: unknown[]) => Record<string, z.ZodType> = schema.argsToShape
     const validateArgDefinitions: (args: unknown[]) => void = schema.validateArgDefinitions
-    return { argsToShape, validateArgDefinitions, Runtime: Runtime as new (options: object) => Runtime, dir: fileURLToPath(new URL('adapters', root)) }
+    // npm consumers do not inherit pnpm's patchedDependencies.
+    const adapters = distribution.bundledAdapters
+      ? new URL('vendor/browsermcp/adapters', packageRoot)
+      : new URL('adapters', root)
+    return { argsToShape, validateArgDefinitions, Runtime: Runtime as new (options: object) => Runtime, dir: fileURLToPath(adapters) }
   } catch {
     throw new Failure('incompatible_runtime')
   }

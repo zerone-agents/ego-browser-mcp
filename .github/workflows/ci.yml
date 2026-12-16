@@ -1,5 +1,13 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+    inputs:
+      artifacts:
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -14,10 +22,22 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
-          # Corepack enables pnpm only after Node is installed.
           package-manager-cache: false
       - run: corepack enable pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test:coverage
+      - run: pnpm pack:release
+      - run: pnpm test:package
+      - if: inputs.artifacts && matrix.node == 24
+        run: |
+          cd release
+          sha256sum *.tgz *.tar.gz > SHA256SUMS
+          npm publish ./*.tgz --ignore-scripts --access public --dry-run
+      - uses: actions/upload-artifact@v4
+        if: inputs.artifacts && matrix.node == 24
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error

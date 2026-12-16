@@ -9,7 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 it('reads public videos over stdio twice, stopping on intervention', async () => {
   const client = new Client({ name: 'smoke', version: '1' })
   const transport = new StdioClientTransport({
-    command: process.execPath, stderr: 'pipe', args: ['dist/main.js'],
+    command: process.execPath, stderr: 'pipe', args: [process.env.EGO_TEST_ENTRY ?? 'dist/main.js'],
     env: { PATH: process.env.PATH ?? '', EGO_BIN: process.env.EGO_BIN ?? 'ego-browser',
       EGO_GRANTS: 'bilibili.search,bilibili.video,bilibili.ranking' },
   })

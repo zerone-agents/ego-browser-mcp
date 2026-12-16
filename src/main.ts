@@ -1,4 +1,15 @@
+#!/usr/bin/env node
+import { fileURLToPath } from 'node:url'
+import { metadata, packageRoot } from './package.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+
+if (process.argv.length > 2) {
+  const flag = process.argv[2]
+  if (flag === '--version') console.log(metadata.version)
+  else if (flag === '--skill-path') console.log(fileURLToPath(new URL('skills/ego-browser-mcp', packageRoot)))
+  else console.error('Usage: ego-browser-mcp [--version | --skill-path | --help]')
+  process.exit(flag === '--version' || flag === '--skill-path' || flag === '--help' ? 0 : 1)
+}
 
 // Reserve stdout for the transport, including during lazy Runtime imports.
 console.log = console.info = console.debug = () => {}

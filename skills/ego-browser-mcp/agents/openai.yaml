@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ego Browser MCP"
+  short_description: "Search and compare authorized site data with source links"
+  default_prompt: "Use $ego-browser-mcp to compare the first two relevant results for my query, cite each source and flag missing details."

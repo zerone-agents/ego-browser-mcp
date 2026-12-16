@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
+import { metadata } from '../../src/package.js'
 import { beforeAll, expect, it } from 'vitest'
 
 beforeAll(() => {
@@ -33,7 +34,10 @@ function launch(entry = 'tests/fixtures/offline.mjs', grants = 'bilibili.video',
   }
   async function initialize() {
     send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, 1)
-    await receive(1)
+    expect(await receive(1)).toMatchObject({ result: {
+      serverInfo: { name: 'ego-browser-mcp', version: metadata.version },
+      instructions: expect.stringContaining('handoff'),
+    } })
     send('notifications/initialized', {})
     send('tools/list', {}, 2)
     return receive(2)
