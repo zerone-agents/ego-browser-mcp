@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@jackwener/browsermcp@0.0.44': 277f63952a309adb4530d0b8966fdc926f35825c9d4036d3df94bcabfd919817
+  '@jackwener/browsermcp@0.0.44': 7c5c027fb2eaf5670edee57b5361af8f956b5d4e5f0ebc5acdccd656731055da
 
 importers:
 
@@ -19,7 +19,7 @@ importers:
         version: 7.29.18
       '@jackwener/browsermcp':
         specifier: 0.0.44
-        version: 0.0.44(patch_hash=277f63952a309adb4530d0b8966fdc926f35825c9d4036d3df94bcabfd919817)
+        version: 0.0.44(patch_hash=7c5c027fb2eaf5670edee57b5361af8f956b5d4e5f0ebc5acdccd656731055da)
       '@modelcontextprotocol/sdk':
         specifier: 1.29.0
         version: 1.29.0(zod@4.6.5)
@@ -983,7 +983,7 @@ snapshots:
     dependencies:
       hono: 4.13.27
 
-  '@jackwener/browsermcp@0.0.44(patch_hash=277f63952a309adb4530d0b8966fdc926f35825c9d4036d3df94bcabfd919817)':
+  '@jackwener/browsermcp@0.0.44(patch_hash=7c5c027fb2eaf5670edee57b5361af8f956b5d4e5f0ebc5acdccd656731055da)':
     dependencies:
       '@modelcontextprotocol/client': 2.5.0
       '@modelcontextprotocol/core': 2.5.0

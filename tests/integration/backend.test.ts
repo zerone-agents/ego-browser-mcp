@@ -274,12 +274,28 @@ it('matches the upstream serialized function and reads the network response time
   expect(result).toMatchObject({ value: [] })
 })
 
-it.each([[-352, 'verification'], [-412, 'verification'], [-403, 'permission_denied'], [-101, 'login']] as const)(
-  'stops at a blocked search preflight (%i) and hands off the task page', async (code, expected) => {
+const invalidKeys = [
+  '   ', 'https://example.org/', 'https://example.org/.png', 'https://example.org/?v=1', '  .png', 42, null, {},
+]
+const blockedSearch = [
+  { code: -352, expected: 'verification' },
+  { code: -412, expected: 'verification' },
+  { code: -403, expected: 'permission_denied' },
+  { code: -101, expected: 'login' },
+  ...invalidKeys.flatMap(value => ['img_url', 'sub_url'].map(field => ({
+    code: -101, expected: 'login', field, value,
+    data: { wbi_img: { img_url: 'a.png', sub_url: 'b.png', [field]: value } },
+  }))),
+]
+
+it.each(blockedSearch)(
+  'stops at a blocked search preflight and hands off the task page (%j)', async preflight => {
+    const { code, expected } = preflight
+    const data = 'data' in preflight ? preflight.data : undefined
     const run = vi.fn<typeof ego>().mockImplementation(async script => {
       if (script.includes('spaceId')) return 17
       if (script.includes('page.goto')) return { status: 200, body: 'https://www.bilibili.com/' }
-      if (script.includes('/nav')) return { status: 200, body: { code, message: 'blocked' } }
+      if (script.includes('/nav')) return { status: 200, body: { code, data, message: 'blocked' } }
       if (script.includes('/search/type')) return { status: 200, body: { code: 0, data: { result: [{ title: 'unexpected' }] } } }
       if (script.includes('handOff') || script.includes('finish')) return true
       return { status: 200, body: { href: 'https://www.bilibili.com/', chars: 2000 } }
@@ -291,6 +307,14 @@ it.each([[-352, 'verification'], [-412, 'verification'], [-403, 'permission_deni
     expect(run.mock.calls.filter(([script]) => script.includes('handOff'))).toHaveLength(1)
     expect(result).toMatchObject({ error: { code: expected }, handoffSpaceId: 17, residual: [] })
   })
+
+it('stops malformed successful preflights without asking the user to log in', async () => {
+  const p = mockPage({ code: 0, data: { wbi_img: { img_url: 'a.png', sub_url: ' ' } } })
+  const result = await runTask(signal, 5000, async task =>
+    (await browserRuntime(task, p))('bilibili.search', { query: 'sample' }))
+  expect(result).toMatchObject({ error: { code: 'execution_failed' } })
+  expect(p.fetchJson).toHaveBeenCalledOnce()
+})
 
 it('keeps anonymous public searches when the preflight provides signing data', async () => {
   const p = mockPage({ code: 0, data: { result: [{ title: 'public' }] } })
