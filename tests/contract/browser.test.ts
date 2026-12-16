@@ -232,3 +232,50 @@ it('defaults to the hostname without exposing the URL path', async () => {
   expect(result.spaceName).toMatch(/^MCP · npmjs\.com · [A-Z0-9]{8}$/)
   await a.client.close()
 })
+
+it('rejects invalid tab commands and unauthorized destinations before checking the live page', async () => {
+  const a = await setup()
+  const id = await a.start()
+  a.state.blocked = 'login'
+  a.run.mockClear()
+  for (const args of [
+    { mode: 'new' },
+    { mode: 'list', url },
+    { mode: 'close', tab: 'p1' },
+    { mode: 'switch', tab: 'p9' },
+  ]) {
+    expect(await a.call('tabs', { ...id, ...args })).toMatchObject({ code: 'invalid_arguments' })
+  }
+  for (const op of ['tabs', 'navigate']) {
+    expect(
+      await a.call(op, { ...id, ...(op === 'tabs' && { mode: 'new' }), url: 'https://other.org' }),
+    ).toMatchObject({ code: 'permission_denied' })
+  }
+  expect(a.run).not.toHaveBeenCalled()
+  expect(await a.call('snapshot', id)).toMatchObject({ status: 'handoff', code: 'login' })
+  await a.client.close()
+})
+
+it.each([true, false])('reports failed revocation cleanup even with discovery first (%s)', async (listFirst) => {
+  const a = await setup()
+  const id = await a.start()
+  a.state.cleanup = true
+  a.permissions.clear()
+  if (listFirst) expect((await a.client.listTools()).tools).toEqual([])
+  expect(await a.call('snapshot', id)).toMatchObject({ code: 'permission_denied', residual: [id.sessionId] })
+  expect(a.done()).toBe(1)
+  await a.client.close()
+})
+
+it.each(['snapshot', 'click'])('hands off when verification appears before %s', async (op) => {
+  const a = await setup()
+  const id = await a.start()
+  a.state.blocked = 'verification'
+  expect(await a.call(op, { ...id, ...(op === 'click' && target) })).toMatchObject({
+    status: 'handoff',
+    code: 'verification',
+    handoffSpaceId: 123,
+  })
+  expect(await a.call('snapshot', id)).toMatchObject({ code: 'paused' })
+  await a.client.close()
+})

@@ -77,22 +77,25 @@ export class Space {
     return { spaceName: this.handle.name, active: this.active, tabs: [...this.tabs] }
   }
 
-  async change(clock: Clock, mode: 'new' | 'switch' | 'close', label?: string) {
+  prepareChange(mode: 'new' | 'switch' | 'close', label?: string) {
     if (mode === 'new') {
-      if (this.tabs.size >= 8) return false
-      this.active = tab.parse(await this.command(clock, 'emit((await task.newPage()).label)'))
-      this.tabs.add(this.active)
-    } else {
-      if (!label || !this.tabs.has(label)) return false
-      if (mode === 'switch') this.active = label
-      else {
-        if (this.tabs.size === 1) return false
-        await this.command(clock, 'await task.page(' + JSON.stringify(label) + ').close();emit(true)')
-        this.tabs.delete(label)
-        if (this.active === label) this.active = [...this.tabs][0] ?? 'p1'
+      if (label || this.tabs.size >= 8) return
+      return async (clock: Clock) => {
+        this.active = tab.parse(await this.command(clock, 'emit((await task.newPage()).label)'))
+        this.tabs.add(this.active)
       }
     }
-    return true
+    if (!label || !this.tabs.has(label)) return
+    if (mode === 'switch')
+      return async () => {
+        this.active = label
+      }
+    if (this.tabs.size === 1) return
+    return async (clock: Clock) => {
+      await this.command(clock, 'await task.page(' + JSON.stringify(label) + ').close();emit(true)')
+      this.tabs.delete(label)
+      if (this.active === label) this.active = [...this.tabs][0] ?? 'p1'
+    }
   }
 
   async close() {

@@ -45,6 +45,7 @@ export class BrowserSessions {
   private current?: Session | undefined
   private idle?: NodeJS.Timeout
   private busy = false
+  private revokedCleanup: Promise<string | undefined> | undefined
   private readonly shutdown = new AbortController()
 
   constructor(
@@ -55,7 +56,8 @@ export class BrowserSessions {
 
   list() {
     const allowed = this.options.origins()
-    if (this.current && !this.busy && !allowed.has(this.current.origin)) void this.release()
+    // Discovery can notice revocation before a call. Keep its cleanup receipt for the caller.
+    if (this.current && !this.busy && !allowed.has(this.current.origin)) this.revokedCleanup = this.release()
     if (!allowed.size) return []
     return tools.map(({ name, description, schema }) => ({
       name,
@@ -88,10 +90,16 @@ export class BrowserSessions {
   async call(name: string, args: unknown, signal: AbortSignal) {
     const tool = tools.find((t) => t.name === name)
     if (!tool) return reply('unknown_tool')
+    if (this.revokedCleanup) {
+      const cleanup = this.revokedCleanup
+      const residual = await cleanup
+      if (this.revokedCleanup === cleanup) this.revokedCleanup = undefined
+      if (residual) return reply('permission_denied', { residual: [residual] })
+    }
     const allowed = this.options.origins()
     if (!allowed.size || (this.current && !allowed.has(this.current.origin))) {
-      if (!this.busy) await this.release()
-      return reply('permission_denied')
+      const residual = this.busy ? undefined : await this.release()
+      return reply('permission_denied', { residual: residual ? [residual] : [] })
     }
     if (this.busy) return reply('busy')
     const cmd = tool.parse(args)
@@ -181,13 +189,6 @@ export class BrowserSessions {
       })
     }
     if (session.paused && cmd.op !== 'resume') return reply('paused')
-    // Recheck the live document before leaving it. A login screen can appear
-    // between requests even if the last snapshot was safe.
-    if (cmd.op === 'navigate' || (cmd.op === 'tabs' && cmd.args.mode !== 'list')) {
-      const view = await space.inspect(clock, { origin, action: 'guard' })
-      if (view.blocked) return handoff(view.blocked)
-      check()
-    }
     switch (cmd.op) {
       case 'resume':
         if (!session.paused) return reply('not_paused')
@@ -209,17 +210,25 @@ export class BrowserSessions {
         await space.navigate(clock, cmd.args.url)
         break
       case 'navigate':
-        if (new URL(cmd.args.url).origin !== origin) return reply('permission_denied')
-        await space.navigate(clock, cmd.args.url)
-        break
       case 'tabs': {
-        const { mode, tab, url } = cmd.args
-        if ((mode === 'new') !== !!url || (mode === 'switch' || mode === 'close') !== !!tab)
-          return reply('invalid_arguments')
-        if (mode === 'list') return reply(null, info())
+        const { url } = cmd.args
+        let change
+        if (cmd.op === 'tabs') {
+          const { mode, tab } = cmd.args
+          if (mode === 'list') return tab || url ? reply('invalid_arguments') : reply(null, info())
+          if ((mode === 'new') !== !!url) return reply('invalid_arguments')
+          change = space.prepareChange(mode, tab)
+          if (!change) return reply('invalid_arguments')
+        }
         if (url && new URL(url).origin !== origin) return reply('permission_denied')
-        if (!(await space.change(clock, mode, tab))) return reply('invalid_arguments')
+        // Only a valid command may inspect or hand off the current page.
+        const view = await space.inspect(clock, { origin, action: 'guard' })
+        if (view.blocked) return handoff(view.blocked)
         check()
+        if (change) {
+          await change(clock)
+          check()
+        }
         if (url) await space.navigate(clock, url)
         break
       }
