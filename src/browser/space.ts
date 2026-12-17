@@ -55,28 +55,40 @@ export class Space {
   }
 
   async inspect(clock: Clock, data: PageRequest) {
+    let digest = ''
+    if (data.action !== 'guard' && data.action !== 'scroll') {
+      try {
+        // The SDK snapshot stays private. Only its semantic control digest
+        // crosses the CLI boundary, never the labels, URLs or field values.
+        digest = z.string().regex(/^[a-f0-9]{64}$/).parse(await this.command(clock, `
+          if (new URL(await page.url()).origin !== ${JSON.stringify(data.origin)}) throw Error()
+          const {createHash} = await import('node:crypto')
+          const rows = (await page.snapshot()).split("\\n")
+            .filter(line => /^\\s*(button|textbox|combobox|checkbox|radio|listbox|switch|option)\\b/.test(line))
+            .map(line => line.replace(/ref=\\d+/g,"ref"))
+          emit(createHash('sha256').update(JSON.stringify(rows)).digest('hex'))`))
+      } catch (error) {
+        clock.remaining()
+        const guard = await this.evaluate(clock, { origin: data.origin, action: 'guard' }, '').catch(() => undefined)
+        if (guard?.blocked) return guard
+        throw error
+      }
+    }
+    return this.evaluate(clock, data, digest)
+  }
+
+  private async evaluate(clock: Clock, data: PageRequest, digest: string) {
     const expression =
-      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ','
+      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ',' + JSON.stringify(digest) + ')'
     return view.parse(
       await this.command(
         clock,
         `
-      // Snapshot includes private data. Only a digest of semantic control rows
-      // enters the isolated world. Ref numbers can change on each SDK call.
-      let digest = ""
-      if (${data.action !== 'guard' && data.action !== 'scroll'} &&
-          new URL(await page.url()).origin === ${JSON.stringify(data.origin)}) {
-        const {createHash} = await import('node:crypto')
-        const rows = (await page.snapshot()).split("\\n")
-          .filter(line => /^\\s*(button|textbox|combobox|checkbox|radio|listbox|switch|option)\\b/.test(line))
-          .map(line => line.replace(/ref=\\d+/g,"ref"))
-        digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex')
-      }
       const {frameTree}=await page.cdp("Page.getFrameTree")
       const {executionContextId:contextId}=await page.cdp("Page.createIsolatedWorld",{
         frameId:frameTree.frame.id,worldName:"ego-mcp-controls"})
       const {result}=await page.cdp("Runtime.evaluate",{contextId,returnByValue:true,
-        expression:${JSON.stringify(expression)} + JSON.stringify(digest) + ")"})
+        expression:${JSON.stringify(expression)}})
       emit(result.value)`,
       ),
     )

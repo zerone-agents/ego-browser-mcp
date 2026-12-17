@@ -27,10 +27,11 @@ const html = `<!doctype html><title>Package settings</title>
 it('reviews an isolated npm publishing form across browser calls without submitting', async () => {
   let closed = false
   let manual = false
-  // In the automated run, change only the fixture heading before the next
+  // In the automated run, change the fixture heading before the next
   // inspection. The actual isolated-world detector and MCP session run unchanged.
   let nextHeading: string | undefined
   const interactive = process.env.EGO_MANUAL_HANDOFF === '1'
+  let failSnapshot = !interactive
   const runtime = sdkSession()
   const run: typeof ego = async (script, timeout, signal) => {
     // Without a human test operator, simulate only the two control-gate
@@ -53,6 +54,14 @@ it('reviews an isolated npm publishing form across browser calls without submitt
           frameId:(await page.cdp("Page.getFrameTree")).frameTree.frame.id,html:${JSON.stringify(html)}
         });emit(true)`,
       )
+    }
+    if (failSnapshot && script.includes('page.snapshot()')) {
+      failSnapshot = false
+      script = script.replace('page.snapshot()', `(async () => {
+        await page.evaluate(text => { document.querySelector('h2').innerText = text }, ${JSON.stringify(nextHeading)})
+        throw Error('fixture snapshot failure')
+      })()`)
+      nextHeading = undefined
     }
     if (nextHeading && script.includes('Runtime.evaluate')) {
       script = script.replace(
@@ -119,6 +128,8 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     if (!interactive) nextHeading = '扫码登录以验证身份'
     let start = await call('open', { url: origin + '/', title: 'npm 发布配置' }, interactive ? null : 'login')
     if (!interactive) {
+      expect(failSnapshot).toBe(false)
+      expect(closed).toBe(false)
       await call('snapshot', {}, 'paused')
       nextHeading = '扫码登录您的账号'
       await call('resume', {}, 'login')

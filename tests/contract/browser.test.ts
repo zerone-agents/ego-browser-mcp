@@ -26,6 +26,7 @@ async function setup(form = true, timeout = 3000, idleMs = 5000) {
     }
     if (state.fail || (state.failResume && script.includes('waitForControl'))) throw Error('private')
     if (script.includes(')).spaceId')) return 123
+    if (script.includes('page.snapshot()')) return 'a'.repeat(64)
     if (script.includes('task.newPage')) return 'p2'
     if (script.includes('Runtime.evaluate')) {
       if (state.blocked) return { blocked: state.blocked }
@@ -280,5 +281,30 @@ it.each(['snapshot', 'click'])('hands off when verification appears before %s', 
     handoffSpaceId: 123,
   })
   expect(await a.call('snapshot', id)).toMatchObject({ code: 'paused' })
+  await a.client.close()
+})
+
+it.each(['login', 'verification', ''])('checks only the guard when snapshot fails: %s', async blocked => {
+  const a = await setup()
+  const id = await a.start()
+  const run = a.run.getMockImplementation()
+  if (!run) throw Error()
+  const actions: string[] = []
+  a.run.mockImplementation(async (script, timeout, signal) => {
+    if (script.includes('page.snapshot()')) {
+      actions.push('snapshot')
+      throw Error('SDK snapshot failed')
+    }
+    if (script.includes('Runtime.evaluate')) {
+      actions.push(script.includes(JSON.stringify('"action":"guard"').slice(1, -1)) ? 'guard' : 'unexpected')
+      return blocked ? { blocked } : { applied: true }
+    }
+    return run(script, timeout, signal)
+  })
+  expect(await a.call('fill', { ...id, ...target, value: 'demo' })).toMatchObject({
+    code: blocked || 'execution_failed', status: blocked ? 'handoff' : 'error',
+  })
+  expect(actions).toEqual(['snapshot', 'guard'])
+  expect(a.done()).toBe(blocked ? 0 : 1)
   await a.client.close()
 })
