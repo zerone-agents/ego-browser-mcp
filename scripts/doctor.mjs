@@ -13,7 +13,7 @@ try {
   console.log('Candidates before grants:', [...catalog.keys()].join(', '))
   console.log('BrowserMCP 0.0.44 Adapters OK')
 } catch {
-  console.error('Adapters unavailable. Run pnpm install --frozen-lockfile and pnpm build.')
+  console.error('incompatible_runtime: adapters unavailable. Run pnpm install --frozen-lockfile and pnpm build.')
   process.exitCode = 1
 }
 try {

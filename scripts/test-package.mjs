@@ -58,6 +58,9 @@ try {
       assert.equal(reply.structuredContent.code, 'invalid_arguments')
     } finally { await client.close() }
   }
+  // Removing the bundled manifest must never switch to unpatched source metadata.
+  rmSync(join(dir, 'manifest.json'))
+  await assert.rejects(backend.loadAdapters(), /incompatible_runtime/)
   console.log('Installed package, Skill, patched adapters and stdio checks passed:', name, version)
 } finally {
   rmSync(cwd, { recursive: true, force: true })
