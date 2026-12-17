@@ -7,6 +7,7 @@ import { runTask } from '../../src/core/tasks/task.js'
 import { matchesTemplate } from '../../src/backend/scripts.js'
 import { capabilityProbe } from '../../src/backend/capabilities.js'
 
+const budget = { signal: new AbortController().signal, remaining: () => 5000 }
 const domain = 'example.org'
 const url = 'https://www.example.org/query'
 const page = () => ({
@@ -17,8 +18,8 @@ const page = () => ({
 it('scopes tab operations to the current page, static names and read-only actions', async () => {
   const p = page()
   const tool = { ...resolveTool('linkedin.company'), domain, cookies: new Set(['sample']) }
-  const tab = bridge(tool, p, action => action())
-  expect(await tab.goto(url)).toEqual({ url })
+  const tab = bridge(tool, p, action => action(), budget)
+  expect(await tab.goto(url, { waitUntil: 'none' })).toEqual({ url })
   await tab.reload()
   expect(p.reload).toHaveBeenCalledWith(domain)
   p.cookies.mockResolvedValue([])
@@ -131,8 +132,8 @@ it('restricts fetch inside a trusted expression to the page and literal anonymou
 
 it('keeps a bounded, deduplicated network cursor for repeated adapter reads', async () => {
   const p = page()
-  const tab = bridge({ ...resolveTool('reddit.search'), domain }, p, action => action())
-  await tab.goto(url)
+  const tab = bridge({ ...resolveTool('reddit.search'), domain }, p, action => action(), budget)
+  await tab.goto(url, { settleMs: 0 })
   expect(await tab.url()).toBe(url)
   await tab.title()
   expect(p.evaluate).toHaveBeenCalledWith('document.title', domain)

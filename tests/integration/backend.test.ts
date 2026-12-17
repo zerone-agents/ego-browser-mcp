@@ -110,6 +110,7 @@ it.each([
   const run = vi.fn<typeof ego>()
     .mockResolvedValueOnce(8)
     .mockResolvedValueOnce({ status: 200, body: 'https://www.reddit.com/' })
+    .mockResolvedValueOnce({ status: 200, body: { chars: 2000 } })
     .mockResolvedValueOnce({ status: 200, body: { data: {
       after: 't3_next', children: [{ kind: 't3', data: { title: 'Test', permalink: '/r/test/comments/1/' } }],
     } } })
@@ -123,7 +124,7 @@ it.each([
   })
   expect(result).toMatchObject({ value: { rows: [{ title: 'Test', permalink: 'https://www.reddit.com/r/test/comments/1/' }], nextCursor: 't3_next' } })
   expect(run.mock.calls[1]?.[0]).toContain('https://www.reddit.com/')
-  expect(run.mock.calls[2]?.[0]).toContain('https://www.reddit.com' + path + '?')
+  expect(run.mock.calls[3]?.[0]).toContain('https://www.reddit.com' + path + '?')
 })
 
 it.each([[{ data: { children: [] } }, 'no_results'], [{ error: 403 }, 'permission_denied']] as const)(
@@ -174,6 +175,7 @@ it.each([
   const run = vi.fn<typeof ego>()
     .mockResolvedValueOnce(13)
     .mockResolvedValueOnce({ status: 200, body: 'https://www.bilibili.com/' })
+    .mockResolvedValueOnce({ status: 200, body: { chars: 2000 } })
     .mockResolvedValueOnce({ status: 200, body: { code, message } })
     .mockResolvedValueOnce(true)
   const task = await runTask(signal, 5000, async context => (await egoBackend(context, run))(video, args))
@@ -379,4 +381,28 @@ it('enters all 103 real read adapters and stops at the first blocked navigation'
     expect(page.goto, name).toHaveBeenCalledTimes(1)
     expect(page.fetchJson, name).not.toHaveBeenCalled()
   }
+})
+
+it.each(['render', 'cancel', 'timeout'])('waits for asynchronously rendered content: %s', async mode => {
+  const controller = new AbortController()
+  const page = mockPage(null)
+  let ready = false
+  const read = vi.fn(() => ready ? [{ topic: 'Late' }] : [])
+  const evaluate = async (script: string) => {
+    if (script.includes('querySelectorAll')) return read()
+    return ready ? { chars: 2000 } : { chars: 7, loading: true, ready: 'complete' }
+  }
+  const timer = setTimeout(() => {
+    if (mode === 'cancel') controller.abort()
+    if (mode === 'render') ready = true
+  }, 120)
+  try {
+    const result = await runTask(controller.signal, mode === 'timeout' ? 80 : 2000, async task =>
+      (await browserRuntime(task, { ...page, evaluate }))('twitter.trending', {}))
+    if (mode === 'render') expect(result).toMatchObject({ value: [{ topic: 'Late' }] })
+    else {
+      expect(result).toMatchObject({ error: { code: mode === 'cancel' ? 'cancelled' : 'timeout' } })
+      expect(read).not.toHaveBeenCalled()
+    }
+  } finally { clearTimeout(timer) }
 })

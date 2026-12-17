@@ -30,7 +30,7 @@ export async function browserRuntime(task: Task, page: BrowserPage): Promise<Que
       }
     }
     const cmd = await adapters.resolve(site, command, tool.domain)
-    const tab = bridge(tool, page, perform)
+    const tab = bridge(tool, page, perform, task)
     const raw = await adapters.execute({
       browserAvailable: () => true,
       getAdapterPage: () => page,
