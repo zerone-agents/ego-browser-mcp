@@ -81,7 +81,7 @@ codex mcp get ego
 **本地 tgz**　从 [GitHub Releases](https://github.com/zerone-agents/ego-browser-mcp/releases) 下载所需版本，或在源码目录执行 `pnpm pack:release` 生成安装包。在准备长期保留的安装目录中执行以下命令，将示例路径替换为实际文件路径。
 
 ```sh
-npm install /absolute/path/to/zerone-agents-ego-browser-mcp-0.2.0.tgz
+npm install /absolute/path/to/zerone-agents-ego-browser-mcp-0.3.0.tgz
 ./node_modules/.bin/ego-browser-mcp --version
 ./node_modules/.bin/ego-browser-mcp --skill-path
 ```
@@ -95,7 +95,7 @@ npm install /absolute/path/to/zerone-agents-ego-browser-mcp-0.2.0.tgz
   "mcpServers": {
     "ego": {
       "command": "npx",
-      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.2.0"],
+      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.3.0"],
       "env": { "EGO_ADAPTER_GRANTS": "bilibili.search,bilibili.video" }
     }
   }
@@ -118,7 +118,7 @@ if [ -f "$skill_src/SKILL.md" ] && [ ! -e "$skills_dir/ego-browser-mcp" ]; then
 fi
 ```
 
-使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.2.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改授权。
+使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.3.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改授权。
 
 ## Adapter 发现和复用
 
