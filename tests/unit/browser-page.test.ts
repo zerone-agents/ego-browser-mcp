@@ -315,3 +315,12 @@ it.each([
   heading.innerText = inactive
   expect(inspect().items?.[2]?.ref).toBeDefined()
 })
+
+it('invalidates a confirmed action if the native control snapshot changes', () => {
+  const { save, ref } = fixture()
+  const button = ref(2)
+  expect(inspectPage({ origin, action: 'click', ref: button }, sensitive, 'changed')).toEqual({
+    error: 'stale_ref',
+  })
+  expect(save.click).not.toHaveBeenCalled()
+})

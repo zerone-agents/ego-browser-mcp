@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { deadline, Failure } from '../core/cancellation/deadline.js'
 import { Space } from './space.js'
-import type { Clock } from './space.js'
+import type { BrowserCall } from './space.js'
 import type { Command } from './tools.js'
 import { tools } from './tools.js'
 
@@ -72,9 +71,9 @@ export class BrowserSessions {
     const session = this.current
     this.current = undefined
     // A handed-off space belongs to the user until explicit resumption.
-    if (!session || session.paused) return
+    if (!session) return
     try {
-      await session.space.close()
+      await session.space.close(session.paused)
       return undefined
     } catch {
       console.error(JSON.stringify({ operation: 'browser.end', code: 'cleanup_failed', taskId: session.id }))
@@ -115,9 +114,13 @@ export class BrowserSessions {
     clearTimeout(this.idle)
     this.busy = true
     const clock = deadline(AbortSignal.any([signal, this.shutdown.signal]), this.timeout)
-    const check = () => {
-      clock.remaining()
-      if (!this.options.origins().has(session.origin)) throw new Failure('permission_denied')
+    const access: BrowserCall = {
+      signal: clock.signal,
+      check: () => {
+        const remaining = clock.remaining()
+        if (!this.options.origins().has(session.origin)) throw new Failure('permission_denied')
+        return remaining
+      },
     }
     const started = performance.now()
     const record = (code: string | null) => {
@@ -131,9 +134,9 @@ export class BrowserSessions {
       )
     }
     try {
-      check()
-      const response = await this.dispatch(session, cmd, clock, check)
-      check()
+      access.check()
+      const response = await this.dispatch(session, cmd, access)
+      access.check()
       record(response.structuredContent.code)
       return response
     } catch (error) {
@@ -151,7 +154,7 @@ export class BrowserSessions {
     }
   }
 
-  private async approve(message: string, clock: Clock) {
+  private async approve(message: string, access: BrowserCall) {
     if (!this.server.getClientCapabilities()?.elicitation?.form) return false
     const result = await this.server.elicitInput(
       {
@@ -163,17 +166,17 @@ export class BrowserSessions {
           required: ['approve'],
         },
       },
-      { signal: clock.signal, timeout: clock.remaining() },
+      { signal: access.signal, timeout: access.check() },
     )
     return result.action === 'accept' && result.content?.approve === true
   }
 
-  private async dispatch(session: Session, cmd: Command, clock: Clock, check: () => void) {
+  private async dispatch(session: Session, cmd: Command, access: BrowserCall) {
     const { space, origin, id: sessionId } = session
     const info = () => ({ sessionId, origin, ...space.list() })
     const handoff = async (reason: string) => {
       session.items = []
-      const handoffSpaceId = await space.handoff(clock)
+      const handoffSpaceId = await space.handoff(access)
       session.paused = true
       return reply(reason, {
         ...info(),
@@ -192,11 +195,11 @@ export class BrowserSessions {
     switch (cmd.op) {
       case 'resume':
         if (!session.paused) return reply('not_paused')
-        if (!(await this.approve('确认已完成手动操作并交还 ' + origin + ' 的浏览器控制权？', clock)))
+        if (!(await this.approve('确认已完成手动操作并交还 ' + origin + ' 的浏览器控制权？', access)))
           return reply('confirmation_required')
-        check()
+        access.check()
         try {
-          await space.resume(clock)
+          await space.resume(access)
         } catch {
           return reply('paused')
         }
@@ -205,9 +208,9 @@ export class BrowserSessions {
       case 'handoff':
         return handoff('user_requested')
       case 'open':
-        await space.start(clock)
-        check()
-        await space.navigate(clock, cmd.args.url)
+        await space.start(access)
+        access.check()
+        await space.navigate(access, cmd.args.url)
         break
       case 'navigate':
       case 'tabs': {
@@ -222,18 +225,18 @@ export class BrowserSessions {
         }
         if (url && new URL(url).origin !== origin) return reply('permission_denied')
         // Only a valid command may inspect or hand off the current page.
-        const view = await space.inspect(clock, { origin, action: 'guard' })
+        const view = await space.inspect(access, { origin, action: 'guard' })
         if (view.blocked) return handoff(view.blocked)
-        check()
+        access.check()
         if (change) {
-          await change(clock)
-          check()
+          await change(access)
+          access.check()
         }
-        if (url) await space.navigate(clock, url)
+        if (url) await space.navigate(access, url)
         break
       }
       case 'wait':
-        await wait(cmd.args.ms, undefined, { signal: clock.signal })
+        await space.wait(access, cmd.args.ms)
         break
       case 'click':
       case 'fill': {
@@ -246,10 +249,10 @@ export class BrowserSessions {
           'Agent 描述的对象和影响：' + cmd.args.impact,
           '可能立即提交、发布、删除或变更权限。请先在页面核对实际对象和表单。',
         ].join('\n')
-        if (!(await this.approve(message, clock))) return reply('confirmation_required')
-        check()
+        if (!(await this.approve(message, access))) return reply('confirmation_required')
+        access.check()
         session.items = []
-        const result = await space.inspect(clock, {
+        const result = await space.inspect(access, {
           origin,
           action: cmd.op,
           ref: cmd.args.ref,
@@ -260,13 +263,13 @@ export class BrowserSessions {
         break
       }
       case 'scroll': {
-        const result = await space.inspect(clock, { origin, action: 'scroll', delta: cmd.args.delta })
+        const result = await space.inspect(access, { origin, action: 'scroll', delta: cmd.args.delta })
         if (result.blocked) return handoff(result.blocked)
         break
       }
     }
-    check()
-    const result = await space.inspect(clock, {
+    access.check()
+    const result = await space.inspect(access, {
       origin,
       action: cmd.op === 'screenshot' ? 'screenshot' : 'inspect',
     })

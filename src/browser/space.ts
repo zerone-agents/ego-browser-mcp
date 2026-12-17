@@ -1,11 +1,15 @@
 import { z } from 'zod'
 import { TaskSpaceHandle } from '../backend/task-space.js'
-import { ego } from '../backend/ego.js'
+import { ego, sdkSession } from '../backend/ego.js'
 import { inspectPage, sensitive } from './page.js'
 import type { PageRequest } from './page.js'
-import type { deadline } from '../core/cancellation/deadline.js'
 
-export type Clock = ReturnType<typeof deadline>
+export interface BrowserCall {
+  signal: AbortSignal
+  /** Verify current origin access and cancellation, then return the remaining time. */
+  check(): number
+}
+
 const tab = z.string().regex(/^p[1-9]\d*$/)
 const view = z
   .object({
@@ -26,33 +30,64 @@ export class Space {
   private readonly handle: TaskSpaceHandle
   private readonly tabs = new Set(['p1'])
   private active = 'p1'
+  private readonly runtime = sdkSession()
+  private readonly run: typeof ego
   constructor(
     id: string,
     title: string,
-    private readonly run = ego,
+    run?: typeof ego,
   ) {
-    this.handle = new TaskSpaceHandle(id, title, run)
+    this.run = run ?? this.runtime.run
+    this.handle = new TaskSpaceHandle(id, title, this.run)
   }
 
-  async start(clock: Clock) {
+  async start(call: BrowserCall) {
     // Drain creation even if cancelled. close() can also find a late space by its unique name.
-    this.id = await this.handle.start(clock.remaining())
+    this.id = await this.handle.start(call.check())
   }
 
-  private async command(clock: Clock, script: string) {
-    return this.run(this.handle.prefix(this.active) + script, clock.remaining(), clock.signal)
+  private async command(call: BrowserCall, script: string) {
+    // A snapshot and its action are separate CLI calls. Grants can change between them.
+    return this.run(this.handle.prefix(this.active) + script, call.check(), call.signal)
   }
 
-  async navigate(clock: Clock, url: string) {
-    await this.command(clock, 'await page.goto(' + JSON.stringify(url) + ');emit(true)')
+  async navigate(call: BrowserCall, url: string) {
+    await this.command(call, 'await page.goto(' + JSON.stringify(url) + ');emit(true)')
   }
 
-  async inspect(clock: Clock, data: PageRequest) {
+  async wait(call: BrowserCall, ms: number) {
+    await this.command(call, 'await page.waitForTimeout(' + JSON.stringify(ms) + ');emit(true)')
+  }
+
+  async inspect(call: BrowserCall, data: PageRequest) {
+    let digest = ''
+    if (data.action !== 'guard' && data.action !== 'scroll') {
+      try {
+        // The SDK snapshot stays private. Only its semantic control digest
+        // crosses the CLI boundary, never the labels, URLs or field values.
+        digest = z.string().regex(/^[a-f0-9]{64}$/).parse(await this.command(call, `
+          if (new URL(await page.url()).origin !== ${JSON.stringify(data.origin)}) throw Error()
+          const {createHash} = await import('node:crypto')
+          const rows = (await page.snapshot()).split("\\n")
+            .filter(line => /^\\s*(button|textbox|combobox|checkbox|radio|listbox|switch|option)\\b/.test(line))
+            .map(line => line.replace(/ref=\\d+/g,"ref"))
+          emit(createHash('sha256').update(JSON.stringify(rows)).digest('hex'))`))
+      } catch (error) {
+        call.check()
+        const guard = await this.evaluate(call, { origin: data.origin, action: 'guard' }, '').catch(() => undefined)
+        if (guard?.blocked) return guard
+        throw error
+      }
+    }
+    return this.evaluate(call, data, digest)
+  }
+
+  private async evaluate(call: BrowserCall, data: PageRequest, digest: string) {
     const expression =
-      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ')'
+      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ',' + JSON.stringify(digest) + ')'
     return view.parse(
       await this.command(
-        clock,
+        call,
         `
       const {frameTree}=await page.cdp("Page.getFrameTree")
       const {executionContextId:contextId}=await page.cdp("Page.createIsolatedWorld",{
@@ -64,13 +99,13 @@ export class Space {
     )
   }
 
-  async handoff(clock: Clock) {
-    await this.command(clock, 'await task.handOff();emit(true)')
+  async handoff(call: BrowserCall) {
+    await this.command(call, 'await task.handOff();emit(true)')
     return this.id
   }
 
-  async resume(clock: Clock) {
-    await this.command(clock, 'await task.waitForControl({timeout:2000});emit(true)')
+  async resume(call: BrowserCall) {
+    await this.command(call, 'await task.waitForControl({timeout:2000});emit(true)')
   }
 
   list() {
@@ -80,8 +115,8 @@ export class Space {
   prepareChange(mode: 'new' | 'switch' | 'close', label?: string) {
     if (mode === 'new') {
       if (label || this.tabs.size >= 8) return
-      return async (clock: Clock) => {
-        this.active = tab.parse(await this.command(clock, 'emit((await task.newPage()).label)'))
+      return async (call: BrowserCall) => {
+        this.active = tab.parse(await this.command(call, 'emit((await task.newPage()).label)'))
         this.tabs.add(this.active)
       }
     }
@@ -91,14 +126,18 @@ export class Space {
         this.active = label
       }
     if (this.tabs.size === 1) return
-    return async (clock: Clock) => {
-      await this.command(clock, 'await task.page(' + JSON.stringify(label) + ').close();emit(true)')
+    return async (call: BrowserCall) => {
+      await this.command(call, 'await task.page(' + JSON.stringify(label) + ').close();emit(true)')
       this.tabs.delete(label)
       if (this.active === label) this.active = [...this.tabs][0] ?? 'p1'
     }
   }
 
-  async close() {
-    await this.handle.close()
+  async close(retain = false) {
+    try {
+      if (!retain) await this.handle.close()
+    } finally {
+      await this.runtime.stop()
+    }
   }
 }

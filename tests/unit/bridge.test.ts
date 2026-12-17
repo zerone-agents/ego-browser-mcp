@@ -7,6 +7,7 @@ import { runTask } from '../../src/core/tasks/task.js'
 import { matchesTemplate } from '../../src/backend/scripts.js'
 import { capabilityProbe } from '../../src/backend/capabilities.js'
 
+const budget = { signal: new AbortController().signal, remaining: () => 5000 }
 const domain = 'example.org'
 const url = 'https://www.example.org/query'
 const page = () => ({
@@ -17,24 +18,26 @@ const page = () => ({
 it('scopes tab operations to the current page, static names and read-only actions', async () => {
   const p = page()
   const tool = { ...resolveTool('linkedin.company'), domain, cookies: new Set(['sample']) }
-  const tab = bridge(tool, p, action => action())
-  await tab.goto(url)
-  await tab.history('reload')
+  const tab = bridge(tool, p, action => action(), budget)
+  expect(await tab.goto(url, { waitUntil: 'none' })).toEqual({ url })
+  await tab.reload()
   expect(p.reload).toHaveBeenCalledWith(domain)
-  await tab.getCookies({ domain: '.example.org' })
+  p.cookies.mockResolvedValue([])
+  await tab.cookie('sample', { domain: '.example.org' })
   expect(p.cookies).toHaveBeenCalledWith(domain, ['sample'])
-  await tab.startNetworkCapture('/query')
-  await tab.readNetworkCapture()
+  await tab.network.start('/query')
+  p.capture.mockResolvedValue([])
+  await tab.network.read()
   expect(p.capture).toHaveBeenCalledWith(domain)
-  await tab.act({ kind: 'scroll', direction: 'up', amount: 20 })
-  await tab.act({ kind: 'scroll', direction: 'down', amount: 20 })
+  await tab.act({ action: 'scroll', direction: 'up', amount: 20 })
+  await tab.act({ action: 'scroll', direction: 'down', amount: 20 })
   expect(p.evaluate.mock.calls).toEqual([['window.scrollBy(0,-20)',domain],['window.scrollBy(0,20)',domain]])
   for (const request of [
-    tab.history('back'), tab.getCookies({}), tab.getCookies({ domain: 'org' }),
-    tab.getCookies({ domain: 'other.org' }), tab.startNetworkCapture(''), tab.pageCall('other'),
-    tab.evaluate('alert(1)'), tab.act({ kind: 'click', direction: 'up', amount: 1 }),
-    tab.act({ kind: 'scroll', direction: 'other', amount: 1 }),
-    ...[NaN,0,10001].map(amount => tab.act({ kind: 'scroll', direction: 'up', amount })),
+    tab.cookie('other'), tab.cookie('sample', { domain: 'org' }),
+    tab.cookie('sample', { domain: 'other.org' }), tab.network.start(''),
+    tab.evaluate('alert(1)'), tab.act({ action: 'click', direction: 'up', amount: 1 }),
+    tab.act({ action: 'scroll', direction: 'other', amount: 1 }),
+    ...[NaN,0,10001].map(amount => tab.act({ action: 'scroll', direction: 'up', amount })),
     tab.fetchJson('/x', { method: 'PUT' }), tab.fetchJson('/x', { headers: { Cookie: 'foo' } }),
     tab.fetchJson('/x', { body: [] }), tab.fetchJson('//other.org', { method: 'POST' }),
   ]) await expect(request).rejects.toThrow('permission_denied')
@@ -125,4 +128,22 @@ it('restricts fetch inside a trusted expression to the page and literal anonymou
     expect(() => execute(source)).toThrow()
   }
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a bounded, deduplicated network cursor for repeated adapter reads', async () => {
+  const p = page()
+  const tab = bridge({ ...resolveTool('reddit.search'), domain }, p, action => action(), budget)
+  await tab.goto(url, { settleMs: 0 })
+  expect(await tab.url()).toBe(url)
+  await tab.title()
+  expect(p.evaluate).toHaveBeenCalledWith('document.title', domain)
+  expect(await tab.network.read()).toMatchObject({ entries: [], cursor: 0 })
+  await tab.network.start('/query')
+  const rows = Array.from({ length: 2001 }, (_, i) => ({ requestId: String(i), url }))
+  p.capture.mockResolvedValueOnce(rows).mockResolvedValueOnce([rows.at(-1)]).mockResolvedValue([])
+  expect(await tab.network.read({ limit: 1 })).toMatchObject({ cursor: 2, hasMore: true })
+  expect(await tab.network.read({ afterSequence: 2000 })).toMatchObject({
+    entries: [{ seq: 2001 }], cursor: 2001, hasMore: false,
+  })
+  expect(await tab.network.read({ pattern: 'absent' })).toMatchObject({ entries: [] })
 })

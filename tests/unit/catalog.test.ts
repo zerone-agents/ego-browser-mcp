@@ -46,3 +46,20 @@ it('fails closed on missing files and malformed modules', () => {
   const probe = capabilityProbe('/adapters', () => 'syntax error {')
   expect(probe('example', 'list').unsupported.has('unresolved adapter')).toBe(true)
 })
+
+it('resolves every candidate against its actual read-only descriptor and rejects writes', async () => {
+  const { adapters } = await import('../../src/backend/upstream.js')
+  for (const { site, command, domain } of catalog.values()) {
+    const resolved = await adapters.resolve(site, command, domain)
+    expect(resolved.run).toBeTypeOf('function')
+    expect(resolved.access).toBe('read')
+  }
+  for (const [site, commands] of Object.entries(adapters.sites)) {
+    for (const name of Object.keys(commands)) {
+      if (!catalog.has(site + '.' + name)) {
+        await expect(adapters.resolve(site, name, site + '.com')).rejects.toThrow('permission_denied')
+      }
+    }
+  }
+  await expect(adapters.resolve('reddit', 'search', 'other.org')).rejects.toThrow('permission_denied')
+})

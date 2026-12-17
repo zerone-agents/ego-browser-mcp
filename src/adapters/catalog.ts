@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Template } from '../backend/scripts.js'
 import { capabilityProbe } from '../backend/capabilities.js'
-import { loadRuntime, readManifest } from '../backend/upstream.js'
+import { adapters } from '../backend/upstream.js'
 import { Failure } from '../core/cancellation/deadline.js'
 import type { Report } from './types.js'
 
@@ -26,7 +26,7 @@ export interface Tool {
   cookies: ReadonlySet<string>
 }
 
-const { dir, argsToShape, validateArgDefinitions } = await loadRuntime()
+const { dir, argsToShape, validateArgDefinitions } = adapters
 export function discover(sites: Record<string, Record<string, unknown>>, probe = capabilityProbe(dir)) {
   const tools = new Map<string, Tool>()
   const excluded = new Map<string, string[]>()
@@ -64,7 +64,7 @@ export function discover(sites: Record<string, Record<string, unknown>>, probe =
   return { tools, excluded }
 }
 
-export const { tools: catalog, excluded } = discover(await readManifest())
+export const { tools: catalog, excluded } = discover(adapters.sites)
 
 export function resolveTool(name: string) {
   const tool = catalog.get(name)

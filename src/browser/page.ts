@@ -16,6 +16,7 @@ export type Control = { role: string; name: string; ref?: string; filled?: boole
 export function inspectPage(
   request: PageRequest,
   secret: RegExp,
+  nativeControls = '',
 ): {
   items?: Control[]
   image?: string | undefined
@@ -216,6 +217,7 @@ export function inspectPage(
     const enabled = !node.matches(':disabled,[aria-disabled=true]') && (editable || clickable)
     const id = crypto.randomUUID()
     const signature = JSON.stringify([
+      nativeControls,
       location.href,
       messages,
       role,

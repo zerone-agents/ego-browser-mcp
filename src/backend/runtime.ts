@@ -3,7 +3,7 @@ import { resolveTool } from '../adapters/catalog.js'
 import type { Query } from '../adapters/types.js'
 import { Failure } from '../core/cancellation/deadline.js'
 import type { Task } from '../core/tasks/task.js'
-import { loadRuntime } from './upstream.js'
+import { adapters } from './upstream.js'
 import { bridge, type BrowserPage } from './bridge.js'
 
 export { siteUrl } from './bridge.js'
@@ -16,7 +16,6 @@ const result = z.union([
 ])
 
 export async function browserRuntime(task: Task, page: BrowserPage): Promise<Query> {
-  const { Runtime, dir } = await loadRuntime()
   return async (name, args) => {
     const tool = resolveTool(name)
     const { site, command } = tool
@@ -30,17 +29,13 @@ export async function browserRuntime(task: Task, page: BrowserPage): Promise<Que
         throw error
       }
     }
-    const target = bridge(tool, page, perform)
-    const runtime = new Runtime({
-      sources: [{ dir, kind: 'builtin' }],
-      backend: {
-        kind: 'extension', available: true, features: () => ['network'], subscribe: () => () => {},
-        createPage: async () => target, dispose: async () => {},
-      },
-    })
-    task.own('runtime:' + name, () => runtime.shutdown())
-    await runtime.init()
-    const raw = await runtime.runSite(site, command, args, { signal: task.signal, timeoutMs: task.remaining() })
+    const cmd = await adapters.resolve(site, command, tool.domain)
+    const tab = bridge(tool, page, perform, task)
+    const raw = await adapters.execute({
+      browserAvailable: () => true,
+      getAdapterPage: () => page,
+      toolContext: () => ({ tab }),
+    }, cmd, args, { signal: task.signal, timeoutMs: task.remaining() })
     task.remaining()
     if (failure) throw failure
     const reply = result.parse(raw)

@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import type { Task } from '../core/tasks/task.js'
 import { z } from 'zod'
 import { Failure } from '../core/cancellation/deadline.js'
 import { matchesTemplate } from './scripts.js'
@@ -27,55 +29,100 @@ export function siteUrl(domain: string, input: string, base?: string) {
       !(url.hostname === domain || url.hostname.endsWith('.' + domain))) throw new Failure('permission_denied')
   return url.href
 }
-const probe = '({href:location.href,ready:document.readyState,chars:document.body?.innerText.length||0,head:document.body?.innerText.slice(0,100)})'
-const viewport = '({ x: innerWidth / 2, y: innerHeight / 2 })'
+const cookieList = z.array(z.object({ name: z.string(), value: z.string() }))
+const entry = z.object({ url: z.string(), requestId: z.string() }).passthrough()
+type Entry = z.infer<typeof entry> & { seq: number }
 
-export function bridge({ site, domain, scripts, templates, cookies }: Tool, page: BrowserPage,
-  perform: <T>(action: () => Promise<T>) => Promise<T>) {
+// A load event can precede SPA rendering. Keep page text inside the browser.
+const contentProbe = `(() => {
+  const text = (document.body?.innerText ?? '').trim()
+  return { chars: text.length, ready: document.readyState,
+    loading: text.length < 200 && /loading|please wait|just a moment|加载中|请稍候|…$|\\.\\.\\.$/i.test(text) }
+})()`
+const content = z.object({ chars: z.number(), ready: z.string().optional(), loading: z.boolean().optional() })
+type Budget = Pick<Task, 'signal' | 'remaining'>
+
+async function waitForContent(page: BrowserPage, domain: string, task: Budget, settleMs: number) {
+  const end = performance.now() + Math.min(5000, settleMs)
+  let previous = -1
+  while (performance.now() < end) {
+    task.remaining()
+    const state = content.parse(await page.evaluate(contentProbe, domain))
+    if (state.chars >= 1500 || (state.chars > 0 && !state.loading &&
+        state.ready === 'complete' && previous === state.chars)) return
+    previous = state.chars
+    const remaining = end - performance.now()
+    if (remaining > 0) await delay(Math.min(250, remaining, task.remaining()), undefined, { signal: task.signal })
+  }
+  task.remaining()
+}
+
+export function bridge({ domain, scripts, templates, cookies }: Tool, page: BrowserPage,
+  perform: <T>(action: () => Promise<T>) => Promise<T>, task: Budget) {
   let current = 'about:blank'
   let capturing = false
+  let sequence = 0
+  let size = 0
+  const log = new Map<string, Entry>()
   return {
-    session: 'site:' + site,
-    getActivePage: () => 'p1',
-    tabs: async () => [{ page: 'p1', selected: true, state: 'active' }],
-    getCurrentUrl: async () => current,
-    goto: (url: string) => perform(async () => {
+    id: 'p1',
+    url: async () => current,
+    title: () => perform(() => page.evaluate('document.title', domain)),
+    goto: (url: string, { waitUntil = 'load', settleMs = 5000 } = {}) => perform(async () => {
       current = siteUrl(domain, await page.goto(siteUrl(domain, url, current), domain))
-    }),
-    history: (action: string) => perform(async () => {
-      if (action !== 'reload') throw new Failure('permission_denied')
-      current = siteUrl(domain, await page.reload(domain))
+      if (waitUntil !== 'none' && settleMs > 0) await waitForContent(page, domain, task, settleMs)
       return { url: current }
     }),
-    pageCall: (method: string) => perform(async () => {
-      if (method !== 'contentProbe') throw new Failure('permission_denied')
-      return page.evaluate(probe, domain)
+    reload: () => perform(async () => {
+      current = siteUrl(domain, await page.reload(domain))
     }),
-    evaluate: (script: string) => perform(async () => {
-      if (script.includes('performance.getEntriesByType("navigation")')) return null
-      if (script !== 'document.title' && script !== viewport && !scripts.has(script) &&
-          !templates.some(template => matchesTemplate(script, template))) throw new Failure('permission_denied')
+    evaluate: (input: string | (() => unknown)) => perform(async () => {
+      const script = typeof input === 'function' ? '(' + input.toString() + ')(undefined)' : input
+      if (!scripts.has(script) && !templates.some(template => matchesTemplate(script, template))) {
+        throw new Failure('permission_denied')
+      }
       return page.evaluate(script, domain)
     }),
-    act: ({ kind, direction, amount }: { kind: string, direction: string, amount: number }) => perform(async () => {
-      if (kind !== 'scroll' || !['up','down'].includes(direction) ||
+    act: ({ action, direction, amount }: { action: string, direction: string, amount: number }) => perform(async () => {
+      if (action !== 'scroll' || !['up','down'].includes(direction) ||
           !Number.isSafeInteger(amount) || amount < 1 || amount > 10000) throw new Failure('permission_denied')
       await page.evaluate('window.scrollBy(0,' + (direction === 'down' ? amount : -amount) + ')', domain)
       return { effect: 'scrolled' }
     }),
-    getCookies: (scope: { domain?: string }) => perform(async () => {
+    cookie: (name: string, scope: { domain?: string } = {}) => perform(async () => {
       const host = new URL(current).hostname
-      const requested = scope.domain?.replace(/^\./,'')
-      if (!cookies.size || !requested || !(host === requested || host.endsWith('.' + requested)) ||
+      const requested = scope.domain?.replace(/^\./,'') ?? host
+      if (!cookies.has(name) || !(host === requested || host.endsWith('.' + requested)) ||
           !(requested === domain || requested.endsWith('.' + domain))) throw new Failure('permission_denied')
-      return page.cookies(domain, [...cookies])
+      const list = cookieList.parse(await page.cookies(domain, [name]))
+      return list.find(c => c.name === name)?.value
     }),
-    startNetworkCapture: (pattern: string) => perform(async () => {
-      if (!pattern || pattern.length > 256) throw new Failure('permission_denied')
-      await page.start(domain, pattern)
-      capturing = true
-    }),
-    readNetworkCapture: () => perform(async () => capturing ? page.capture(domain) : []),
+    network: {
+      start: (pattern: string) => perform(async () => {
+        if (!pattern || pattern.length > 256) throw new Failure('permission_denied')
+        await page.start(domain, pattern)
+        capturing = true
+      }),
+      read: ({ pattern = '', afterSequence = 0, limit = 100 } = {}) => perform(async () => {
+        // Ego drains events. Keep a bounded task-local log for repeated cursor reads.
+        if (capturing) for (const raw of await page.capture(domain)) {
+          const e = entry.parse(raw)
+          if (log.has(e.requestId)) continue
+          const row = { ...e, seq: ++sequence }
+          log.set(e.requestId, row)
+          size += JSON.stringify(row).length
+          while (log.size > 2000 || size > 32_000_000) {
+            const first = log.values().next().value
+            if (!first) break
+            size -= JSON.stringify(first).length
+            log.delete(first.requestId)
+          }
+        }
+        const matching = [...log.values()].filter(e => e.seq > afterSequence && e.url.includes(pattern))
+        const entries = matching.slice(0, limit)
+        return { entries, cursor: entries.at(-1)?.seq ?? afterSequence, hasMore: matching.length > limit }
+      }),
+    },
     fetchJson: (url: string, raw = {}) => perform(async () => {
       const request = options.safeParse(raw).data
       if (!request || (request.method === 'GET' && request.body !== undefined) ||

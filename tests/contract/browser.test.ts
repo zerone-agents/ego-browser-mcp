@@ -16,13 +16,17 @@ const target = { ref, impact: 'Configure publishing for demo' }
 async function setup(form = true, timeout = 3000, idleMs = 5000) {
   const permissions = new Set([site])
   const state = { allow: true, blocked: '', fail: false, cleanup: false, failResume: false, revoke: false }
-  const run = vi.fn(async (script: string): Promise<unknown> => {
+  const run = vi.fn(async (script: string, _timeout?: number, signal?: AbortSignal): Promise<unknown> => {
+    if (script.includes('page.waitForTimeout(1000)')) {
+      return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    }
     if (script.includes('.finish(')) {
       if (state.cleanup) throw Error('private')
       return true
     }
     if (state.fail || (state.failResume && script.includes('waitForControl'))) throw Error('private')
     if (script.includes(')).spaceId')) return 123
+    if (script.includes('page.snapshot()')) return 'a'.repeat(64)
     if (script.includes('task.newPage')) return 'p2'
     if (script.includes('Runtime.evaluate')) {
       if (state.blocked) return { blocked: state.blocked }
@@ -278,4 +282,51 @@ it.each(['snapshot', 'click'])('hands off when verification appears before %s', 
   })
   expect(await a.call('snapshot', id)).toMatchObject({ code: 'paused' })
   await a.client.close()
+})
+
+it.each(['login', 'verification', ''])('checks only the guard when snapshot fails: %s', async blocked => {
+  const a = await setup()
+  const id = await a.start()
+  const run = a.run.getMockImplementation()
+  if (!run) throw Error()
+  const actions: string[] = []
+  a.run.mockImplementation(async (script, timeout, signal) => {
+    if (script.includes('page.snapshot()')) {
+      actions.push('snapshot')
+      throw Error('SDK snapshot failed')
+    }
+    if (script.includes('Runtime.evaluate')) {
+      actions.push(script.includes(JSON.stringify('"action":"guard"').slice(1, -1)) ? 'guard' : 'unexpected')
+      return blocked ? { blocked } : { applied: true }
+    }
+    return run(script, timeout, signal)
+  })
+  expect(await a.call('fill', { ...id, ...target, value: 'demo' })).toMatchObject({
+    code: blocked || 'execution_failed', status: blocked ? 'handoff' : 'error',
+  })
+  expect(actions).toEqual(['snapshot', 'guard'])
+  expect(a.done()).toBe(blocked ? 0 : 1)
+  await a.client.close()
+})
+
+it.each(['click', 'fill'])('does not dispatch %s if the origin is revoked during the confirmed snapshot', async op => {
+  const a = await setup()
+  try {
+    const id = await a.start()
+    a.run.mockClear()
+    a.run.mockImplementationOnce(async script => {
+      expect(a.prompts).toHaveLength(1)
+      expect(script).toContain('page.snapshot()')
+      a.permissions.delete(site)
+      return 'a'.repeat(64)
+    })
+    const args = { ...id, ...target, ...(op === 'fill' ? { value: 'demo' } : {}) }
+    expect(await a.call(op, args)).toMatchObject({ code: 'permission_denied', residual: [] })
+    expect(a.run.mock.calls.some(([script]) => script.includes('Runtime.evaluate'))).toBe(false)
+    expect(a.done()).toBe(1)
+    a.permissions.add(site)
+    expect(await a.call('snapshot', id)).toMatchObject({ code: 'invalid_session' })
+  } finally {
+    await a.client.close()
+  }
 })
