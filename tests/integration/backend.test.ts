@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { browserRuntime, siteUrl } from '../../src/backend/runtime.js'
-import { loadRuntime } from '../../src/backend/upstream.js'
-import { resolveTool } from '../../src/adapters/catalog.js'
+import { loadAdapters } from '../../src/backend/upstream.js'
+import { z } from 'zod'
+import { Failure } from '../../src/core/cancellation/deadline.js'
+import { catalog, resolveTool } from '../../src/adapters/catalog.js'
 import { ego, egoBackend } from '../../src/backend/ego.js'
 import { runTask } from '../../src/core/tasks/task.js'
 
@@ -21,7 +23,7 @@ it('restricts requests to HTTPS on the declared domain and its subdomains', asyn
     expect(() => siteUrl('example.org', bad)).toThrow('permission_denied')
   }
   expect(() => resolveTool('unknown')).toThrow('unknown_tool')
-  await expect(loadRuntime(new URL('file:///nonexistent/'))).rejects.toThrow('incompatible_runtime')
+  await expect(loadAdapters(new URL('file:///nonexistent/'))).rejects.toThrow('incompatible_runtime')
 })
 
 it('handles a missing CLI, a cancelled CLI and a missing receipt', async () => {
@@ -108,8 +110,6 @@ it.each([
   const run = vi.fn<typeof ego>()
     .mockResolvedValueOnce(8)
     .mockResolvedValueOnce({ status: 200, body: 'https://www.reddit.com/' })
-    .mockResolvedValueOnce({ status: 200, body: { href: 'https://www.reddit.com/', chars: 2000 } })
-    .mockResolvedValueOnce({ status: 200, body: 'Title' })
     .mockResolvedValueOnce({ status: 200, body: { data: {
       after: 't3_next', children: [{ kind: 't3', data: { title: 'Test', permalink: '/r/test/comments/1/' } }],
     } } })
@@ -123,7 +123,7 @@ it.each([
   })
   expect(result).toMatchObject({ value: { rows: [{ title: 'Test', permalink: 'https://www.reddit.com/r/test/comments/1/' }], nextCursor: 't3_next' } })
   expect(run.mock.calls[1]?.[0]).toContain('https://www.reddit.com/')
-  expect(run.mock.calls[4]?.[0]).toContain('https://www.reddit.com' + path + '?')
+  expect(run.mock.calls[2]?.[0]).toContain('https://www.reddit.com' + path + '?')
 })
 
 it.each([[{ data: { children: [] } }, 'no_results'], [{ error: 403 }, 'permission_denied']] as const)(
@@ -174,8 +174,6 @@ it.each([
   const run = vi.fn<typeof ego>()
     .mockResolvedValueOnce(13)
     .mockResolvedValueOnce({ status: 200, body: 'https://www.bilibili.com/' })
-    .mockResolvedValueOnce({ status: 200, body: { href: 'https://www.bilibili.com/', chars: 2000 } })
-    .mockResolvedValueOnce({ status: 200, body: 'Title' })
     .mockResolvedValueOnce({ status: 200, body: { code, message } })
     .mockResolvedValueOnce(true)
   const task = await runTask(signal, 5000, async context => (await egoBackend(context, run))(video, args))
@@ -230,7 +228,7 @@ it('runs an upstream read-only POST and a JSON-encoded data slot with an embedde
   const p = mockPage([null, null, [[['^i', 1, 2]]]])
   const names = ['content-type','x-framework-xsrf-token','x-gmail-btai','x-gmail-storage-request','x-google-btd']
   p.capture.mockResolvedValueOnce([]).mockResolvedValueOnce([{
-    url: 'https://mail.google.com/sync/u/0/i/bv?test', method: 'POST', responseStatus: 200,
+    requestId: 'a', url: 'https://mail.google.com/sync/u/0/i/bv?test', method: 'POST', responseStatus: 200,
     requestHeaders: Object.fromEntries(names.map(key => [key,'fixture'])),
     requestBodyPreview: JSON.stringify([[0,0,0,'in:anywhere']]),
   }]).mockResolvedValue([])
@@ -247,7 +245,7 @@ it('matches pinned module names and serialized form data through actual upstream
   const id = '12345678901'
   const user = { id, name: 'Example', url: 'https://www.facebook.com/example' }
   p.capture.mockResolvedValueOnce([]).mockResolvedValueOnce([{
-    url: 'https://www.facebook.com/api/graphql/', method: 'POST', requestBodyPreview: 'example=1',
+    requestId: 'a', url: 'https://www.facebook.com/api/graphql/', method: 'POST', requestBodyPreview: 'example=1',
   }]).mockResolvedValue([])
   const evaluate = async (script: string) => {
     if (script.includes('providedVariables')) return { id: '123', provided: {} }
@@ -331,4 +329,54 @@ it('leaves a pre-existing space alone when the generated name is taken', async (
   expect(result).toMatchObject({ error: { code: 'browser_unavailable' }, residual: [] })
   expect(run).toHaveBeenCalledTimes(1)
   expect(run.mock.calls[0]?.[0]).toContain('MCP · Example Search · ')
+})
+
+it('isolates persistent SDK sessions and retires each started runtime once', async () => {
+  const { sdkSession } = await import('../../src/backend/ego.js')
+  const exec = vi.fn<typeof ego>().mockResolvedValue(true)
+  const a = sdkSession(exec)
+  const b = sdkSession(exec)
+  await a.stop()
+  await a.run('emit(1)', 300)
+  await a.run('emit(2)', 200, signal)
+  await b.run('emit(3)', 100)
+  await a.stop()
+  await a.stop()
+  await b.stop()
+  const ids = exec.mock.calls.map(c => c[3])
+  expect(ids[0]).toBeTruthy()
+  expect(ids[0]).not.toBe(ids[2])
+  expect(ids).toEqual([ids[0], ids[0], ids[2], ids[0], ids[2]])
+  expect(exec.mock.calls[3]?.[0]).toContain('process.exit(0)')
+})
+
+it('attempts both task and SDK cleanup on native startup failure', async () => {
+  vi.stubEnv('EGO_BIN', '/missing/ego-browser')
+  const result = await runTask(signal, 3000, task => egoBackend(task))
+  expect(result).toMatchObject({ error: { code: 'browser_unavailable' } })
+  expect(result.residual).toEqual(['ego-mcp-' + result.id, 'sdk-' + result.id])
+})
+
+
+it('enters all 103 real read adapters and stops at the first blocked navigation', async () => {
+  const samples: Record<string, string> = {
+    username: 'sample', name: 'sample', thread_or_recipient: '2-test', until: '2026-01-01T00:00:00Z',
+  }
+  expect(catalog.size).toBe(103)
+  for (const [name, tool] of catalog) {
+    const schema = z.toJSONSchema(tool.schema, { io: 'input' })
+    const args = Object.fromEntries((schema.required ?? []).map(key => [key, samples[key] ?? '123456789012345678']))
+    if (schema.properties?.channel) args.channel = '123456789012345678'
+    const page = mockPage(null)
+    page.start.mockResolvedValue(undefined)
+    page.capture.mockResolvedValue([])
+    page.goto.mockRejectedValue(new Failure('verification'))
+    const outcome = await runTask(signal, 2000, async task => {
+      const read = await browserRuntime(task, page)
+      return read(name, tool.schema.parse(args))
+    })
+    expect(outcome, name).toMatchObject({ error: { code: 'verification' }, residual: [] })
+    expect(page.goto, name).toHaveBeenCalledTimes(1)
+    expect(page.fetchJson, name).not.toHaveBeenCalled()
+  }
 })

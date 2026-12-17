@@ -24,7 +24,7 @@ try {
     assert.deepEqual(readFileSync(join(skill, path)), readFileSync(join(cwd, 'ego-browser-mcp', path)))
   }
   const backend = await import(pathToFileURL(join(root, 'dist/backend/upstream.js')))
-  const { dir } = await backend.loadRuntime()
+  const { dir } = backend.adapters
   assert.equal(realpathSync(dir), realpathSync(join(root, 'vendor/browsermcp/adapters')))
   const { browserRuntime } = await import(pathToFileURL(join(root, 'dist/backend/runtime.js')))
   const { runTask } = await import(pathToFileURL(join(root, 'dist/core/tasks/task.js')))
@@ -58,7 +58,7 @@ try {
       assert.equal(reply.structuredContent.code, 'invalid_arguments')
     } finally { await client.close() }
   }
-  console.log('Installed package, Skill, patched runtime and stdio checks passed:', name, version)
+  console.log('Installed package, Skill, patched adapters and stdio checks passed:', name, version)
 } finally {
   rmSync(cwd, { recursive: true, force: true })
 }

@@ -16,7 +16,10 @@ const target = { ref, impact: 'Configure publishing for demo' }
 async function setup(form = true, timeout = 3000, idleMs = 5000) {
   const permissions = new Set([site])
   const state = { allow: true, blocked: '', fail: false, cleanup: false, failResume: false, revoke: false }
-  const run = vi.fn(async (script: string): Promise<unknown> => {
+  const run = vi.fn(async (script: string, _timeout?: number, signal?: AbortSignal): Promise<unknown> => {
+    if (script.includes('page.waitForTimeout(1000)')) {
+      return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    }
     if (script.includes('.finish(')) {
       if (state.cleanup) throw Error('private')
       return true

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { TaskSpaceHandle } from '../backend/task-space.js'
-import { ego } from '../backend/ego.js'
+import { ego, sdkSession } from '../backend/ego.js'
 import { inspectPage, sensitive } from './page.js'
 import type { PageRequest } from './page.js'
 import type { deadline } from '../core/cancellation/deadline.js'
@@ -26,12 +26,15 @@ export class Space {
   private readonly handle: TaskSpaceHandle
   private readonly tabs = new Set(['p1'])
   private active = 'p1'
+  private readonly runtime = sdkSession()
+  private readonly run: typeof ego
   constructor(
     id: string,
     title: string,
-    private readonly run = ego,
+    run?: typeof ego,
   ) {
-    this.handle = new TaskSpaceHandle(id, title, run)
+    this.run = run ?? this.runtime.run
+    this.handle = new TaskSpaceHandle(id, title, this.run)
   }
 
   async start(clock: Clock) {
@@ -47,18 +50,33 @@ export class Space {
     await this.command(clock, 'await page.goto(' + JSON.stringify(url) + ');emit(true)')
   }
 
+  async wait(clock: Clock, ms: number) {
+    await this.command(clock, 'await page.waitForTimeout(' + JSON.stringify(ms) + ');emit(true)')
+  }
+
   async inspect(clock: Clock, data: PageRequest) {
     const expression =
-      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ')'
+      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ','
     return view.parse(
       await this.command(
         clock,
         `
+      // Snapshot includes private data. Only a digest of semantic control rows
+      // enters the isolated world. Ref numbers can change on each SDK call.
+      let digest = ""
+      if (${data.action !== 'guard' && data.action !== 'scroll'} &&
+          new URL(await page.url()).origin === ${JSON.stringify(data.origin)}) {
+        const {createHash} = await import('node:crypto')
+        const rows = (await page.snapshot()).split("\\n")
+          .filter(line => /^\\s*(button|textbox|combobox|checkbox|radio|listbox|switch|option)\\b/.test(line))
+          .map(line => line.replace(/ref=\\d+/g,"ref"))
+        digest = createHash('sha256').update(JSON.stringify(rows)).digest('hex')
+      }
       const {frameTree}=await page.cdp("Page.getFrameTree")
       const {executionContextId:contextId}=await page.cdp("Page.createIsolatedWorld",{
         frameId:frameTree.frame.id,worldName:"ego-mcp-controls"})
       const {result}=await page.cdp("Runtime.evaluate",{contextId,returnByValue:true,
-        expression:${JSON.stringify(expression)}})
+        expression:${JSON.stringify(expression)} + JSON.stringify(digest) + ")"})
       emit(result.value)`,
       ),
     )
@@ -98,7 +116,11 @@ export class Space {
     }
   }
 
-  async close() {
-    await this.handle.close()
+  async close(retain = false) {
+    try {
+      if (!retain) await this.handle.close()
+    } finally {
+      await this.runtime.stop()
+    }
   }
 }

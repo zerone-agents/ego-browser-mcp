@@ -4,7 +4,7 @@ import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { expect, it, vi } from 'vitest'
 import { createServer } from '../../src/mcp/server.js'
-import { ego } from '../../src/backend/ego.js'
+import { ego, sdkSession } from '../../src/backend/ego.js'
 import { Space } from '../../src/browser/space.js'
 
 // Replace a dedicated example.org page with an inert local fixture. No npm
@@ -31,6 +31,7 @@ it('reviews an isolated npm publishing form across browser calls without submitt
   // inspection. The actual isolated-world detector and MCP session run unchanged.
   let nextHeading: string | undefined
   const interactive = process.env.EGO_MANUAL_HANDOFF === '1'
+  const runtime = sdkSession()
   const run: typeof ego = async (script, timeout, signal) => {
     // Without a human test operator, simulate only the two control-gate
     // calls. All document interactions still use the actual TaskSpace.
@@ -62,7 +63,7 @@ it('reviews an isolated npm publishing form across browser calls without submitt
       )
       nextHeading = undefined
     }
-    const result = await ego(script, timeout, signal)
+    const result = await runtime.run(script, timeout, signal)
     if (script.includes('.finish(')) closed = true
     return result
   }
@@ -198,5 +199,6 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     expect(closed).toBe(true)
   } finally {
     await client.close()
+    await runtime.stop()
   }
 }, 240000)

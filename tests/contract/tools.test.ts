@@ -144,8 +144,8 @@ it('does not continue past a challenge', async () => {
 })
 
 it('can list every read command together, then immediately revoke all grants', async () => {
-  const { readManifest } = await import('../../src/backend/upstream.js')
-  const entries = Object.entries(await readManifest()).flatMap(([site, commands]) =>
+  const { adapters } = await import('../../src/backend/upstream.js')
+  const entries = Object.entries(adapters.sites).flatMap(([site, commands]) =>
     Object.entries(commands).map(([name, meta]) => ({
       name: site + '.' + name, read: !!meta && typeof meta === 'object' && 'access' in meta && meta.access === 'read',
     })))

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { deadline, Failure } from '../core/cancellation/deadline.js'
@@ -72,9 +71,9 @@ export class BrowserSessions {
     const session = this.current
     this.current = undefined
     // A handed-off space belongs to the user until explicit resumption.
-    if (!session || session.paused) return
+    if (!session) return
     try {
-      await session.space.close()
+      await session.space.close(session.paused)
       return undefined
     } catch {
       console.error(JSON.stringify({ operation: 'browser.end', code: 'cleanup_failed', taskId: session.id }))
@@ -233,7 +232,7 @@ export class BrowserSessions {
         break
       }
       case 'wait':
-        await wait(cmd.args.ms, undefined, { signal: clock.signal })
+        await space.wait(clock, cmd.args.ms)
         break
       case 'click':
       case 'fill': {

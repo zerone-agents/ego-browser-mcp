@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -10,10 +11,10 @@ import { collect } from './capture.js'
 import type { BrowserPage } from './bridge.js'
 import { browserRuntime } from './runtime.js'
 
-export async function ego(script: string, timeout: number, signal?: AbortSignal): Promise<unknown> {
+export async function ego(script: string, timeout: number, signal?: AbortSignal, session?: string): Promise<unknown> {
   try {
     const result = promisify(execFile)(process.env.EGO_BIN || 'ego-browser',
-      ['nodejs'], { timeout, signal, maxBuffer: 8_000_000 })
+      session ? ['nodejs', '--session', session, '--timeout-ms', String(Math.min(600000, timeout))] : ['nodejs'], { timeout, signal, maxBuffer: 8_000_000 })
     // Never place adapter data, headers or captured traffic in process arguments.
     result.child.stdin?.on('error', () => {}).end(script)
     const { stdout, stderr } = await result
@@ -25,12 +26,39 @@ export async function ego(script: string, timeout: number, signal?: AbortSignal)
   throw new Failure('browser_unavailable')
 }
 
+// Each owner gets a private SDK runtime, independent of its public MCP id.
+// Scope declarations to one call so the persistent REPL cannot reuse request data.
+export function sdkSession(execute = ego) {
+  const key = randomUUID()
+  let active = false
+  return {
+    run: (script: string, timeout: number, signal?: AbortSignal) => {
+      active = true
+      // The session REPL can buffer console.log across invocations. Return
+      // the script's receipt as the cell result instead.
+      const cell = 'await (async () => {let receipt;const console={log:v=>{receipt=v}};\n' +
+        script + '\nreturn receipt})()'
+      return execute(cell, timeout, signal, key)
+    },
+    async stop() {
+      if (!active) return
+      active = false
+      await execute('console.log("MCP=true");process.exit(0)', 5000, undefined, key)
+    },
+  }
+}
+
 const response = z.object({
   status: z.number(), body: z.unknown().optional(),
   batch: z.object({ entries: z.array(z.unknown()), pending: z.array(z.unknown()) }).optional(),
 })
 
 export async function egoBackend(task: Task, run = ego, title = '站点查询'): Promise<Query> {
+  if (run === ego) {
+    const session = sdkSession()
+    run = session.run
+    task.own('sdk-' + task.id, session.stop)
+  }
   const handle = new TaskSpaceHandle(task.id, title, run)
   let handedOff = false
   task.own('ego-mcp-' + task.id, async () => {
@@ -60,8 +88,8 @@ export function egoPage(task: Task, run: typeof ego, prefix: string): BrowserPag
   let pending: unknown[] = []
   const queue: unknown[] = []
   async function read(script: string, captureDomain?: string) {
-    // Page.events() is process-local. Drain before the CLI that caused
-    // navigation/scroll exits, then let BrowserMCP assign sequence numbers.
+    // Page.events() is process-local. Drain after navigation or
+    // scrolling and let the task-local Tab assign sequence numbers.
     if (pattern && captureDomain) {
       script = `
         let result;

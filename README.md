@@ -1,6 +1,8 @@
 # ego-browser-mcp
 
-独立运行的本地 MCP 服务，通过 BrowserMCP 调度网站适配器，由外部安装的 ego-lite 执行浏览器操作。首个目标客户端是 Codex 和 Zerone App。服务不依赖 Zerone App 或 Kaze。
+为 Codex 和 Zerone App 等客户端提供本地浏览器工具。只需安装一个 Ego Lite 浏览器。通用操作使用 Ego Lite 原生 SDK，站点查询复用 BrowserMCP 的 Adapter，无需另装浏览器、扩展或启动 BrowserMCP 服务。
+
+**共享登录态，分开操作页面。** 服务使用 Ego Lite 默认选择的 [Profile](https://lite.ego.app/document/en/docs/multiple-profiles)，为任务创建独立 [Space](https://lite.ego.app/document/en/docs/space)。在同一 Profile 下，Agent 可以使用你已登录的站点。账号切换、退出和站点数据变更也可能影响彼此。只授权可信客户端和所需操作。通用浏览器任务可交给你操作，交还后通过 `browser.resume` 继续。
 
 服务启动时通过 MCP 初始化响应提供 `instructions`。可选的 [ego-browser-mcp Skill](skills/ego-browser-mcp/SKILL.md) 补充多步搜索、结果比较、分页和接管流程。两者均根据当前授权工具工作。接口和实测记录见 [App #251 接入文档](docs/app-251.md)。
 
@@ -29,7 +31,7 @@
 
 ### 1. 检查运行环境
 
-安装 [Node.js](https://nodejs.org/)（推荐 24，最低 22.13）和 [ego-lite](https://github.com/citrolabs/ego-lite)。MCP 不包含浏览器。当前验证过的 `ego-browser` 版本为 `0.6.4.33`。
+安装 [Node.js](https://nodejs.org/)（推荐 24，最低 22.13）和 [ego-lite](https://github.com/citrolabs/ego-lite)。MCP 不包含浏览器。当前验证过的 `ego-browser` 版本为 `0.6.5.30`。
 
 ```sh
 node --version
@@ -48,7 +50,7 @@ pnpm build
 pnpm doctor
 ```
 
-看到 `Runtime OK` 和 `ego-browser 0.6.4.33 OK` 后继续。用 `pnpm doctor --verbose` 查看可授权的命令及预检结果。
+看到 `Adapters OK` 和 `ego-browser 0.6.5.30 SDK session OK` 后继续。用 `pnpm doctor --verbose` 查看可授权的命令及预检结果。
 
 ### 3. 注册 MCP 服务
 

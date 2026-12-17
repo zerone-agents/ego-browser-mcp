@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest'
-import { ego, egoPage } from '../../src/backend/ego.js'
+import { sdkSession, egoPage } from '../../src/backend/ego.js'
 import { runTask } from '../../src/core/tasks/task.js'
 
 it('captures example.com document receipts across CLI calls without an account', async () => {
   const outcome = await runTask(new AbortController().signal, 35000, async task => {
+    const { run: ego, stop } = sdkSession()
+    task.own('runtime', stop)
     const emit = 'const emit=v=>console.log("MCP="+JSON.stringify(v));'
     const id = await ego(emit + 'emit((await taskSpace("ego-mcp-' + task.id + '")).spaceId)', 5000)
     if (typeof id !== 'number') throw Error()
