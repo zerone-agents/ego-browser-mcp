@@ -308,3 +308,25 @@ it.each(['login', 'verification', ''])('checks only the guard when snapshot fail
   expect(a.done()).toBe(blocked ? 0 : 1)
   await a.client.close()
 })
+
+it.each(['click', 'fill'])('does not dispatch %s if the origin is revoked during the confirmed snapshot', async op => {
+  const a = await setup()
+  try {
+    const id = await a.start()
+    a.run.mockClear()
+    a.run.mockImplementationOnce(async script => {
+      expect(a.prompts).toHaveLength(1)
+      expect(script).toContain('page.snapshot()')
+      a.permissions.delete(site)
+      return 'a'.repeat(64)
+    })
+    const args = { ...id, ...target, ...(op === 'fill' ? { value: 'demo' } : {}) }
+    expect(await a.call(op, args)).toMatchObject({ code: 'permission_denied', residual: [] })
+    expect(a.run.mock.calls.some(([script]) => script.includes('Runtime.evaluate'))).toBe(false)
+    expect(a.done()).toBe(1)
+    a.permissions.add(site)
+    expect(await a.call('snapshot', id)).toMatchObject({ code: 'invalid_session' })
+  } finally {
+    await a.client.close()
+  }
+})
