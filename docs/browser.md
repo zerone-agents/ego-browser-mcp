@@ -59,6 +59,8 @@ ego-lite 将 TaskSpace 名称直接显示在界面上。服务在标题后附加
 
 - 画布 ID 绑定当前文档的 DOM 节点。页面导航或节点替换后遇到 `stale_canvas`，请重新列出和聚焦。切换标签页、缩放或滚动后重新确认几何信息。键名见参数 Schema。禁止用按键输入凭据。
 - 每次手势在独立 SDK 调用内完成，不允许跨调用保持按下。会话串行处理，执行中其他调用返回 `busy`。定时检查失焦和接管提示，结束或异常时释放输入。收到取消或超时时，若 SDK 单元被终止，服务会再次尝试释放并清理任务空间。
+- 手势派发后会重新检查当前主文档，跨站登录或验证仍会触发交接。画布列表、真实截图和交接响应使用实际检查到的 `origin`。若返回 `post_dispatch_unverified`，说明输入已派发但无法确认页面状态，请先用 `browser.snapshot` 检查，不要重放输入。
+- 释放输入时若发生异常，服务仅重试失败的释放动作。响应中的 `inputRelease: "recovered"` 表示补偿成功。`inputRelease: "failed"` 和 `residual` 提示可能仍有输入未释放。请先人工检查；登录或验证的原始接管原因仍在 `code` 中。
 - `focus_lost`、`unsafe_target`、`scene_changed`、`out_of_bounds` 表示失焦、命中其他控件、区域变化或坐标越界。部分输入可能已经生效。遇到 `screenshot_unavailable` 应报告缺少真实画面，不能用脱敏图代替。当前仅支持常规页面缩放，不支持双指捏合放大后的视口裁剪。
 - `pointerLockSupported: false` 表示无法模拟锁定鼠标的无限相对移动。已锁定时坐标输入返回 `pointer_lock_unsupported`。需要锁定时交给用户。即使 `dispatched: true`，也要比较动作前后的稳定地标或位置数值。动画和加载会改变图像，仅凭图片哈希不能证明移动成功。
 

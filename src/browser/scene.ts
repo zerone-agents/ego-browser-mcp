@@ -12,11 +12,21 @@ export function sceneView(cmd: SceneCommand, point?: Point, focus = false) {
     canvasIds?: WeakMap<Element, string>
     lostFocus?: boolean
     watching?: boolean
+    focusedCanvas?: Element | undefined
   }
   // Ego Lite renders in a background Space where hasFocus() starts false.
   // Observe actual blur events during this gesture instead of activating the user's window.
   if (!state.watching) {
     state.watching = true
+    // Element blur does not bubble to window. Watch only the canvas involved
+    // in this gesture so ordinary viewport clicks can change focus freely.
+    document.addEventListener(
+      'blur',
+      (event) => {
+        if (event.target === state.focusedCanvas) state.lostFocus = true
+      },
+      true,
+    )
     window.addEventListener('blur', () => {
       state.lostFocus = true
     })
@@ -57,7 +67,8 @@ export function sceneView(cmd: SceneCommand, point?: Point, focus = false) {
   if (cmd.args.canvas && !target) return { error: 'stale_canvas' }
   if (cmd.op === 'canvas' && !focus) return { info, area }
   if (cmd.op !== 'screenshot' && (state.lostFocus || document.hidden)) return { error: 'focus_lost' }
-  if (cmd.op === 'key' || focus) {
+  if (target && document.activeElement === target) state.focusedCanvas = target
+  if (cmd.op === 'key' || focus || (target && state.focusedCanvas === target)) {
     if (document.activeElement !== target) return { error: 'focus_lost' }
   }
   if (point) {
@@ -89,14 +100,18 @@ export async function gesture(
   cmd: SceneCommand,
   inspect: (point?: Point, focus?: boolean) => Promise<View>,
 ) {
-  if (cmd.op === 'key') {
-    const held: string[] = []
-    try {
+  if (cmd.op !== 'key' && cmd.op !== 'pointer')
+    return inspect(undefined, cmd.op === 'canvas' && !!cmd.args.canvas)
+  const releases: (() => Promise<void>)[] = []
+  const delivery: { dispatched?: true } = {}
+  const perform = async () => {
+    if (cmd.op === 'key') {
       for (const key of cmd.args.keys) {
         const view = await inspect()
         if (!view.area) return view
-        held.push(key)
+        releases.push(() => page.keyboard.up(key))
         await page.keyboard.down(key)
+        delivery.dispatched = true
       }
       const until = performance.now() + (cmd.args.durationMs ?? 40)
       while (performance.now() < until) {
@@ -104,45 +119,35 @@ export async function gesture(
         const view = await inspect()
         if (!view.area) return view
       }
-    } finally {
-      let failed = false
-      for (const key of held.reverse()) {
-        try {
-          await page.keyboard.up(key)
-        } catch {
-          failed = true
-        }
-      }
-      if (failed) throw Error('release failed')
+      return {}
     }
-    return { dispatched: true }
-  }
-  if (cmd.op !== 'pointer') return inspect(undefined, cmd.op === 'canvas' && !!cmd.args.canvas)
-  const g = cmd.args.gesture
-  const start = { x: g.x, y: g.y }
-  const end =
-    g.type === 'click'
-      ? start
-      : g.type === 'move'
-        ? { x: g.x + g.dx, y: g.y + g.dy }
-        : { x: g.endX, y: g.endY }
-  const first = await inspect(start)
-  if (!first.area) return first
-  const area = first.area
-  const check = async (point: Point) => {
-    const view = await inspect(point)
-    if (!view.area) return view
-    if (JSON.stringify(view.area) !== JSON.stringify(area)) return { error: 'scene_changed' }
-    return undefined
-  }
-  const invalid = await check(end)
-  if (invalid) return invalid
-  await page.mouse.move(area.x + start.x, area.y + start.y)
-  const moved = await check(start)
-  if (moved) return moved
-  const press = g.type !== 'move'
-  try {
-    if (press) await page.mouse.down()
+    const g = cmd.args.gesture
+    const start = { x: g.x, y: g.y }
+    const end =
+      g.type === 'click'
+        ? start
+        : g.type === 'move'
+          ? { x: g.x + g.dx, y: g.y + g.dy }
+          : { x: g.endX, y: g.endY }
+    const first = await inspect(start)
+    if (!first.area) return first
+    const area = first.area
+    const check = async (point: Point) => {
+      const view = await inspect(point)
+      if (!view.area) return view
+      if (JSON.stringify(view.area) !== JSON.stringify(area)) return { error: 'scene_changed' }
+      return undefined
+    }
+    const invalid = await check(end)
+    if (invalid) return invalid
+    await page.mouse.move(area.x + start.x, area.y + start.y)
+    delivery.dispatched = true
+    const moved = await check(start)
+    if (moved) return moved
+    if (g.type !== 'move') {
+      releases.push(() => page.mouse.up())
+      await page.mouse.down()
+    }
     const steps = g.type === 'drag' ? 8 : g.type === 'move' ? 1 : 0
     for (let i = 1; i <= steps; i++) {
       const p = { x: g.x + ((end.x - g.x) * i) / steps, y: g.y + ((end.y - g.y) * i) / steps }
@@ -150,10 +155,38 @@ export async function gesture(
       if (issue) return issue
       await page.mouse.move(area.x + p.x, area.y + p.y)
     }
-  } finally {
-    if (press) await page.mouse.up()
+    return {}
   }
-  return { dispatched: true }
+
+  // The document can disappear during a gesture. Do not replay the inputs
+  // in its successor. Only the post-dispatch guard may cross documents.
+  let outcome
+  const failed: typeof releases = []
+  try {
+    outcome = await perform()
+  } catch {
+    outcome = { error: 'gesture_interrupted' }
+  } finally {
+    for (const release of releases.reverse()) {
+      try {
+        await release()
+      } catch {
+        failed.push(release)
+      }
+    }
+  }
+  const receipt = { ...outcome, ...delivery }
+  if (!failed.length) return receipt
+  // Retry only failed releases. A cleanup error must not replace a challenge.
+  let inputRelease = 'recovered'
+  for (const release of failed) {
+    try {
+      await release()
+    } catch {
+      inputRelease = 'failed'
+    }
+  }
+  return { ...receipt, inputRelease }
 }
 
 const rect = z.object({
@@ -168,22 +201,31 @@ const info = z.object({
   pointerLocked: z.boolean(),
   canvases: z.array(rect.extend({ id: z.uuid(), focused: z.boolean() })),
 })
-export const sceneResult = z.union([
-  z.object({ blocked: z.enum(['login', 'verification', 'origin']) }),
-  z.object({
-    error: z.enum([
-      'stale_canvas',
-      'focus_lost',
-      'pointer_lock_unsupported',
-      'out_of_bounds',
-      'unsafe_target',
-      'scene_changed',
-      'screenshot_unavailable',
-    ]),
-  }),
-  z.object({ dispatched: z.literal(true) }),
-  z.object({ info, area: rect, image: z.base64().optional() }),
-])
+export const sceneResult = z
+  .union([
+    z.object({ blocked: z.enum(['login', 'verification', 'origin']) }),
+    z.object({
+      error: z.enum([
+        'gesture_interrupted',
+        'stale_canvas',
+        'focus_lost',
+        'pointer_lock_unsupported',
+        'out_of_bounds',
+        'unsafe_target',
+        'scene_changed',
+        'screenshot_unavailable',
+      ]),
+    }),
+    z.object({ dispatched: z.literal(true) }),
+    z.object({ info, area: rect, image: z.base64().optional(), origin: z.url({ protocol: /^https$/ }) }),
+  ])
+  .and(
+    z.object({
+      origin: z.string().optional(),
+      dispatched: z.literal(true).optional(),
+      inputRelease: z.enum(['failed', 'recovered']).optional(),
+    }),
+  )
 
 // page.screenshot() activates the tab and writes a file. Keep the clipped PNG
 // inside this Page session and recheck the same isolated world before returning it.
@@ -238,28 +280,27 @@ export function sceneScript(cmd: SceneCommand) {
   const expression =
     '(point,focus)=>{const guard=' +
     guard +
-    ';return guard.blocked?guard:(' +
+    ';return {origin:location.origin, ...(guard.blocked?guard:(' +
     sceneView.toString() +
     ')(' +
     JSON.stringify(cmd) +
-    ',point,focus)}'
+    ',point,focus))}}'
   return `
     const {frameTree}=await page.cdp('Page.getFrameTree')
     const {executionContextId:contextId}=await page.cdp('Page.createIsolatedWorld',{
       frameId:frameTree.frame.id,worldName:"ego-mcp-scene"})
-    await page.cdp('Runtime.evaluate',{contextId,expression:"globalThis.lostFocus=false"})
+    await page.cdp('Runtime.evaluate',{contextId,expression:"globalThis.lostFocus=false;globalThis.focusedCanvas=undefined"})
+    let origin
     const inspect=async(point,focus)=>{
       const {result}=await page.cdp('Runtime.evaluate',{contextId,returnByValue:true,
         expression:"("+${JSON.stringify(expression)}+")("+JSON.stringify(point)+","+!!focus+")"})
       if(!result?.value)throw Error()
+      origin=result.value.origin
       return result.value
     }
     const cmd=${JSON.stringify(cmd)}
     const result=await (${gesture.toString()})(page,cmd,inspect)
-    if(result.dispatched) {
-      const after=await inspect().catch(()=>null)
-      emit(after?.blocked ? after : result)
-    } else if(cmd.op==="screenshot" && result.area) {
-      emit(await (${capturePixels.toString()})(page,result,inspect))
-    } else emit(result)`
+    const outcome = cmd.op==="screenshot" && result.area
+      ? await (${capturePixels.toString()})(page,result,inspect) : result
+    emit({...outcome,origin})`
 }

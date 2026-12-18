@@ -58,13 +58,13 @@ it('releases in reverse after loss of focus or a down failure', async () => {
     .mockResolvedValueOnce({ area, info })
     .mockResolvedValueOnce({ area, info })
     .mockResolvedValueOnce(lost)
-  expect(await gesture(page, chord(2), inspect)).toEqual(lost)
+  expect(await gesture(page, chord(2), inspect)).toEqual({ ...lost, dispatched: true })
   expect(events).toEqual(['+Shift', '+w', '-w', '-Shift'])
   events.length = 0
   page.keyboard.down = async (k) => {
     if (k === 'w') throw Error('interrupted')
   }
-  await expect(gesture(page, chord(), inspect)).rejects.toThrow('interrupted')
+  expect(await gesture(page, chord(), inspect)).toEqual({ error: 'gesture_interrupted', dispatched: true })
   expect(events).toEqual(['-w', '-Shift'])
 })
 it('attempts every release even when one fails', async () => {
@@ -73,8 +73,8 @@ it('attempts every release even when one fails', async () => {
     events.push(k)
     if (k === 'w') throw Error()
   }
-  await expect(gesture(page, chord(), inspect)).rejects.toThrow('release failed')
-  expect(events.slice(-2)).toEqual(['w', 'Shift'])
+  expect(await gesture(page, chord(), inspect)).toEqual({ dispatched: true, inputRelease: 'failed' })
+  expect(events.slice(-3)).toEqual(['w', 'Shift', 'w'])
 })
 it('translates CSS points, moves by a signed delta and interpolates drag', async () => {
   const { page, events, inspect } = setup()
@@ -90,7 +90,7 @@ it('stops before an unsafe endpoint and releases during an interrupted drag', as
   expect(await gesture(page, pointer('drag'), inspect)).toEqual({ error: 'out_of_bounds' })
   expect(events).toEqual([])
   inspect.mockImplementation(async () => ({ info, area: events.includes('down') ? { ...area, x: 5 } : area }))
-  expect(await gesture(page, pointer('drag'), inspect)).toEqual({ error: 'scene_changed' })
+  expect(await gesture(page, pointer('drag'), inspect)).toEqual({ error: 'scene_changed', dispatched: true })
   expect(events).toEqual(['10,20', 'down', 'up'])
 })
 it('clips the visible canvas, rejects stale targets, overlays, focus loss and Pointer Lock', () => {
@@ -160,6 +160,7 @@ it.each([chord(), pointer('drag')])(
     await expect(space.scene(call, cmd)).rejects.toThrow('killed')
     expect(run.mock.calls[2]?.[0]).toContain(cmd.op === 'key' ? 'page.keyboard.up' : 'page.mouse.up')
     expect(run.mock.calls[2]?.[2]).toBeUndefined()
+    expect(call).toMatchObject({ inputRelease: 'recovered' })
     await space.close()
   },
 )
@@ -187,4 +188,49 @@ it('clips in page CSS units and withholds pixels on navigation, scrolling or a c
       throw Error('page destroyed')
     }),
   ).toEqual({ error: 'screenshot_unavailable' })
+})
+
+it.each([chord(), pointer('drag')])('does not release before SDK dispatch', async (cmd) => {
+  const run = vi.fn().mockResolvedValueOnce(42)
+  const space = new Space(sessionId, 'test', run)
+  const call = { check: () => 5000, signal: new AbortController().signal }
+  await space.start(call)
+  await expect(
+    space.scene(
+      {
+        ...call,
+        check() {
+          throw Error('timeout')
+        },
+      },
+      cmd,
+    ),
+  ).rejects.toThrow('timeout')
+  expect(run).toHaveBeenCalledTimes(1)
+  await space.close()
+})
+
+it.each([chord(10), pointer('drag')])('retains login during input release failure', async (cmd) => {
+  const { page, events } = setup()
+  const up = vi.fn().mockRejectedValueOnce(Error('release')).mockResolvedValue(undefined)
+  page.keyboard.up = page.mouse.up = up
+  const inspect = async () =>
+    events.includes('+w') || events.includes('down') ? { blocked: 'login' } : { area, info }
+  expect(await gesture(page, cmd, inspect)).toMatchObject({ blocked: 'login', inputRelease: 'recovered' })
+  expect(up).toHaveBeenCalledTimes(cmd.op === 'key' ? 3 : 2)
+})
+
+it('reports a failed emergency release while preserving the SDK failure', async () => {
+  const run = vi
+    .fn()
+    .mockResolvedValueOnce(42)
+    .mockRejectedValueOnce(Error('killed'))
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValue(true)
+  const space = new Space(sessionId, 'test', run)
+  const call = { check: () => 5000, signal: new AbortController().signal }
+  await space.start(call)
+  await expect(space.scene(call, chord())).rejects.toThrow('killed')
+  expect(call).toMatchObject({ inputRelease: 'failed' })
+  await space.close()
 })

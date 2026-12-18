@@ -125,7 +125,11 @@ export class BrowserSessions {
       const residual = await this.release()
       const code = cause instanceof Failure ? cause.code : 'execution_failed'
       record(code)
-      return reply(code, { residual: residual ? [residual] : [] })
+      return reply(code, {
+        ...(access.dispatched && { dispatched: true, retryable: false }),
+        ...(access.inputRelease && { inputRelease: access.inputRelease }),
+        residual: residual || access.inputRelease === 'failed' ? [session.id] : [],
+      })
     } finally {
       clock.dispose()
       this.busy = false
@@ -143,14 +147,18 @@ export class BrowserSessions {
       if (view.origin) session.origin = view.origin
       return view
     }
-    const handoff = async (reason: string) => {
+    const handoff = async (reason: string, details: Record<string, unknown> = {}) => {
       session.items = []
       const handoffSpaceId = await space.handoff(access)
       session.paused = true
       return reply(reason, {
         ...info(),
         handoffSpaceId,
-        action: '请在浏览器完成操作并交还控制，再请求 browser.resume。',
+        ...details,
+        action:
+          details.inputRelease === 'failed'
+            ? '按键或鼠标可能仍按下，请先在浏览器检查并释放输入，再完成操作并交还控制。'
+            : '请在浏览器完成操作并交还控制，再请求 browser.resume。',
       })
     }
     if (cmd.op === 'end') {
@@ -169,9 +177,32 @@ export class BrowserSessions {
     ) {
       session.items = []
       const result = await space.scene(access, cmd)
-      if ('blocked' in result) return handoff(result.blocked)
-      if ('error' in result) return reply(result.error, info())
-      if ('dispatched' in result) return reply(null, { ...info(), dispatched: true })
+      if (result.origin) session.origin = result.origin
+      const details = {
+        ...(result.dispatched && { dispatched: true }),
+        ...(result.inputRelease && { inputRelease: result.inputRelease }),
+        ...(result.inputRelease === 'failed' && { residual: [sessionId] }),
+      }
+      if ('blocked' in result) return handoff(result.blocked, details)
+      if (result.dispatched) {
+        // A gesture can navigate. Always resolve the current main frame in a
+        // fresh call, never continue using the gesture's isolated world.
+        const after = await inspect({ action: 'guard' }).catch(() => undefined)
+        if (after?.blocked) return handoff(after.blocked, details)
+        if (!after && result.inputRelease !== 'failed') {
+          return reply('post_dispatch_unverified', {
+            sessionId,
+            ...space.list(),
+            ...details,
+            retryable: false,
+            message: '输入已派发，无法复检当前页面。请先检查页面，勿重复操作。',
+          })
+        }
+      }
+      if (result.inputRelease === 'failed')
+        return handoff('error' in result ? result.error : 'input_release_failed', details)
+      if ('error' in result) return reply(result.error, { ...info(), ...details })
+      if (!('info' in result)) return reply(null, { ...info(), ...details })
       const { image, area } = result
       if (cmd.op === 'canvas') return reply(null, { ...info(), ...result.info, pointerLockSupported: false })
       const png = Buffer.from(image ?? '', 'base64')

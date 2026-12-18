@@ -8,6 +8,8 @@ import type { PageRequest } from './page.js'
 
 export interface BrowserCall {
   signal: AbortSignal
+  dispatched?: true
+  inputRelease?: 'failed' | 'recovered'
   /** Check cancellation, then return the remaining time. */
   check(): number
 }
@@ -106,8 +108,11 @@ export class Space {
   }
 
   async scene(call: BrowserCall, cmd: SceneCommand) {
+    const script = this.handle.prefix(this.active) + sceneScript(cmd)
+    const timeout = call.check()
+    let receipt: unknown
     try {
-      return sceneResult.parse(await this.command(call, sceneScript(cmd)))
+      receipt = await this.run(script, timeout, call.signal)
     } catch (error) {
       // Cancellation/deadline can kill the SDK cell before its finally block.
       // Retry releases on the same managed page before closing the space.
@@ -116,13 +121,20 @@ export class Space {
           cmd.op === 'key'
             ? [...cmd.args.keys]
                 .reverse()
-                .map((key) => 'await page.keyboard.up(' + JSON.stringify(key) + ').catch(()=>{});')
+                .map((key) => 'await page.keyboard.up(' + JSON.stringify(key) + ').catch(()=>{released=false});')
                 .join('')
             : 'await page.mouse.up();'
-        await this.run(this.handle.prefix(this.active) + release + 'emit(true)', 2000).catch(() => {})
+        const recovered = await this.run(
+          this.handle.prefix(this.active) + 'let released=true;' + release + 'emit(released)', 2000,
+        ).catch(() => false)
+        call.inputRelease = recovered === true ? 'recovered' : 'failed'
       }
       throw error
     }
+    const result = sceneResult.parse(receipt)
+    if (result.dispatched) call.dispatched = true
+    if (result.inputRelease) call.inputRelease = result.inputRelease
+    return result
   }
 
   async handoff(call: BrowserCall) {
