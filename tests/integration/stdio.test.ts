@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { toolNames } from '../fixtures/expected-tools.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -94,11 +96,8 @@ it.each([{}, {
   const app = launch('dist/main.js', env)
   try {
     const response = await app.initialize()
-    expect(response).toMatchObject({ result: { tools: expect.arrayContaining([
-      expect.objectContaining({ name: 'browser.open' }),
-      expect.objectContaining({ name: 'reddit.search' }),
-    ]) } })
-    expect(response).toHaveProperty('result.tools.length', 115)
+    const { result } = z.object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) }).parse(response)
+    expect(result.tools.map(t => t.name).sort()).toEqual(toolNames)
     for (const [id, name, args] of [
       [3, 'browser.open', { url: 'https://example.org' }],
       [4, 'reddit.search', { query: 'test' }],

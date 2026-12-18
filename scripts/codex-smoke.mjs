@@ -1,3 +1,4 @@
+import { toolNames } from '../tests/fixtures/expected-tools.mjs'
 import { spawn } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -31,10 +32,7 @@ async function connect() {
   const { data } = await call('mcpServerStatus/list', { threadId: thread.id, serverName: 'ego' })
   const names = Object.keys(data.find(s => s.name === 'ego')?.tools ?? {})
   console.log('Discovered tools:', names.length)
-  assert.equal(names.length, 115)
-  for (const name of ['browser.open', 'bilibili.ranking', 'bilibili.search', 'bilibili.video', 'reddit.search'])
-    assert(names.includes(name))
-  assert(!names.includes('reddit.reply'))
+  assert.deepEqual(names.sort(), toolNames)
   return query => call('mcpServer/tool/call', {
     threadId: thread.id, server: 'ego', tool: 'bilibili.search', arguments: { query },
   })

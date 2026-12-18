@@ -1,3 +1,4 @@
+import { readNames, toolNames } from '../tests/fixtures/expected-tools.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, realpathSync, writeFileSync } from 'node:fs'
@@ -48,10 +49,8 @@ try {
       assert.equal(client.getServerVersion().version, version)
       assert.ok(client.getInstructions())
       const { tools } = await client.listTools()
-      assert.equal(tools.filter(t => t.name.startsWith('browser.')).length, 12)
-      assert.equal(tools.filter(t => t.annotations?.readOnlyHint).length, 103)
-      assert.equal(tools.length, 115)
-      assert(!tools.some(t => t.name === 'reddit.reply'))
+      assert.deepEqual(tools.map(t => t.name).sort(), toolNames)
+      assert.deepEqual(tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name).sort(), readNames)
       const schema = name => tools.find(tool => tool.name === name).inputSchema
       assert(schema('discord.channels').required.includes('guild'))
       assert(!('cursor' in schema('twitter.search').properties))

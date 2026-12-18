@@ -1,3 +1,4 @@
+import { browserNames } from '../fixtures/expected-tools.mjs'
 import { randomUUID } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -52,10 +53,8 @@ async function setup(timeout = 3000, idleMs = 5000) {
 it('lists browser tools by default and validates URLs before allocation', async () => {
   const { client, call, run } = await setup()
   const list = (await client.listTools()).tools.filter(t => t.name.startsWith('browser.'))
-  expect(list).toHaveLength(12)
-  expect(list.every((t) => t.name.startsWith('browser.') && t.inputSchema.additionalProperties === false)).toBe(
-    true,
-  )
+  expect(list.map(t => t.name).sort()).toEqual(browserNames)
+  expect(list.every(t => t.inputSchema.additionalProperties === false)).toBe(true)
   for (const input of [
     'file:///tmp/x',
     'javascript:alert(1)',
