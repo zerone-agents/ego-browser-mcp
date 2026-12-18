@@ -2,6 +2,10 @@ import { sensitive } from './page.js'
 import { z } from 'zod'
 
 const session = { sessionId: z.uuid() }
+const canvas = z.uuid().describe('Visible main-frame canvas ID from browser.canvas')
+const coordinate = z.number().min(0).max(100000)
+const delta = z.number().min(-100000).max(100000)
+const point = { x: coordinate, y: coordinate }
 const url = z
   .url({ protocol: /^https$/ })
   .max(2048)
@@ -36,15 +40,62 @@ function tool<K extends string, S extends z.ZodRawShape>(op: K, description: str
 export const tools = [
   tool('open', 'Start one isolated session on an HTTPS page. No credentials, query or fragment.', {
     url,
-    title: z.string().trim().min(1).max(28)
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(28)
       .regex(/^[\p{L}\p{M}\p{N} _()（）-]+$/u)
       .refine(publicText)
       .describe('Short public task name in the user’s language. Omit private details, URLs and credentials.')
       .optional(),
   }),
-  tool('navigate', 'Visit an HTTPS page, including another site. No credentials, query or fragment.', { ...session, url }),
+  tool('navigate', 'Visit an HTTPS page, including another site. No credentials, query or fragment.', {
+    ...session,
+    url,
+  }),
   tool('snapshot', 'List visible semantic controls and refresh one-use references.', session),
-  tool('screenshot', 'Return a masked PNG of control positions and refresh references.', session),
+  tool('canvas', 'List visible canvases in CSS pixels. Pass a canvas ID to focus it for keyboard input.', {
+    ...session,
+    canvas: canvas.optional(),
+  }),
+  tool(
+    'key',
+    'Send a bounded chord to a focused canvas. Keys go down in order and up in reverse. Verify the scene afterwards.',
+    {
+      ...session,
+      canvas,
+      keys: z
+        .array(
+          z.string().regex(/^(?:[a-z0-9]|Arrow(?:Up|Down|Left|Right)|Space|Enter|Escape|Shift|Control|Alt)$/),
+        )
+        .min(1)
+        .max(4),
+      durationMs: z.int().min(0).max(3000).optional(),
+    },
+  ),
+  tool(
+    'pointer',
+    'Use CSS pixels relative to the visible canvas or viewport. Move by dx/dy from x/y. Drag to endX/endY. No Pointer Lock.',
+    {
+      ...session,
+      canvas: canvas.optional(),
+      gesture: z.discriminatedUnion('type', [
+        z.strictObject({ type: z.literal('click'), ...point }),
+        z.strictObject({ type: z.literal('move'), ...point, dx: delta, dy: delta }),
+        z.strictObject({ type: z.literal('drag'), ...point, endX: coordinate, endY: coordinate }),
+      ]),
+    },
+  ),
+  tool(
+    'screenshot',
+    'Default masked controls. Explicit pixels returns an unredacted visible viewport or canvas PNG, possibly private.',
+    {
+      ...session,
+      mode: z.enum(['masked', 'pixels']).optional(),
+      canvas: canvas.optional(),
+    },
+  ),
   tool('click', 'Activate a referenced control. Check the target and effect first.', {
     ...session,
     ...target,

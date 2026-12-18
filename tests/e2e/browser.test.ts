@@ -23,7 +23,9 @@ const html = `<!doctype html><title>Package settings</title>
   <button form="settings" onclick="document.querySelector('h2').textContent='Saved'">Save</button></section>
   <h2>Review settings</h2>
   <h2>扫码登录设置</h2><h2>扫码登录通知</h2><h2>Sign in with Google is enabled</h2>`
-it('reviews an isolated npm publishing form across browser calls with an inert save button', async () => {
+async function reviewForm(stopAt?: 'login' | 'verification') {
+  let fixture: Space | undefined
+  let sessionId: string | undefined
   let closed = false
   let manual = false
   // In the automated run, change the fixture heading before the next
@@ -42,7 +44,14 @@ it('reviews an isolated npm publishing form across browser calls with an inert s
     if (!interactive && script.includes('task.waitForControl(')) {
       expect(manual).toBe(true)
       manual = false
-      return true
+      // Finish simulated user edits before the resumed SDK snapshot. Changing
+      // the page between that snapshot and DOM inspection can invalidate refs.
+      if (!nextHeading) return true
+      script = script.replace(
+        'await task.waitForControl({timeout:2000})',
+        `await page.evaluate(text => { document.querySelector("h2").innerText = text }, ${JSON.stringify(nextHeading)})`,
+      )
+      nextHeading = undefined
     }
     expect(manual).toBe(false)
     if (script.includes('await page.goto(')) {
@@ -82,13 +91,15 @@ it('reviews an isolated npm publishing form across browser calls with an inert s
     },
     30000,
     {
-      create: (id, title) => new Space(id, title, run),
+      create: (id, title) => {
+        fixture = new Space(id, title, run)
+        return fixture
+      },
     },
   )
   const [a, b] = InMemoryTransport.createLinkedPair()
   await server.connect(a)
   await client.connect(b)
-  let sessionId: string | undefined
   let currentOrigin: string | undefined
   const call = async (name: string, args: object = {}, code: string | null = null) => {
     const response = await client.callTool({
@@ -112,19 +123,20 @@ it('reviews an isolated npm publishing form across browser calls with an inert s
           .optional(),
       })
       .parse(response.structuredContent)
+    sessionId ??= view.sessionId
     expect(view.code).toBe(code)
     if (code === 'verification' || code === 'login') {
       expect(view.status).toBe('handoff')
       expect(view.handoffSpaceId).toBeDefined()
     }
     currentOrigin = view.origin
-    sessionId ??= view.sessionId
     return view.items ?? []
   }
   try {
     if (!interactive) nextHeading = '扫码登录以验证身份'
     let start = await call('open', { url: origin + '/', title: 'npm 发布配置' }, interactive ? null : 'login')
     if (!interactive) {
+      if (stopAt === 'login') return
       expect(failSnapshot).toBe(false)
       expect(closed).toBe(false)
       await call('snapshot', {}, 'paused')
@@ -133,6 +145,7 @@ it('reviews an isolated npm publishing form across browser calls with an inert s
       for (const prompt of ['Enter your 2FA code', 'Enter your two-factor authentication code']) {
         nextHeading = prompt
         await call('resume', {}, 'verification')
+        if (stopAt === 'verification') return
       }
       nextHeading = 'Review settings'
       start = await call('resume')
@@ -207,7 +220,34 @@ it('reviews an isolated npm publishing form across browser calls with an inert s
     await call('end')
     expect(closed).toBe(true)
   } finally {
-    await client.close()
-    await runtime.stop()
+    try {
+      if (!interactive && !closed && sessionId) {
+        if (manual) {
+          // A prompt left on the fixture would immediately trigger handoff again.
+          nextHeading = 'Review settings'
+          await call('resume')
+          expect(manual).toBe(false)
+        }
+        await call('end')
+        expect(closed).toBe(true)
+      }
+    } finally {
+      try {
+        // Only the automated fixture is ours to close if MCP cleanup failed.
+        if (!interactive && !closed && fixture) {
+          manual = false
+          await fixture.close()
+        }
+      } finally {
+        await client.close().finally(() => runtime.stop())
+      }
+    }
   }
-}, 240000)
+}
+
+it('reviews an isolated npm publishing form across browser calls with an inert save button', () => reviewForm(), 240000)
+it.skipIf(process.env.EGO_MANUAL_HANDOFF === '1').each(['login', 'verification'] as const)(
+  'releases the fixture when the test exits during simulated %s',
+  (reason) => reviewForm(reason),
+  60000,
+)

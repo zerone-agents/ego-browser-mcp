@@ -31,6 +31,8 @@
 
 没有站点 Adapter 时，直接使用 `browser.open` 打开 HTTPS 页面。例如用户已在 Ego Lite 登录观猹，可直接打开 `https://watcha.cn`。网站要求登录、验证码或拒绝访问时停止并交接。用户交还控制后，通用会话使用原连接和 `sessionId` 调用 `browser.resume`，站点查询则按需重新执行未完成的读取。参见[会话示例与接管流程](docs/browser.md)。
 
+0.5.0 新增[画布键鼠输入与真实截图](docs/browser.md#canvas-与-webgl)。使用 `browser.canvas` 列出或聚焦画布，`browser.key` 和 `browser.pointer` 发送限时按键和鼠标手势。`browser.screenshot` 默认脱敏，显式选择 `pixels` 才返回可能含隐私的真实图像。
+
 ## 快速开始
 
 以下命令适用于 macOS 或 Linux。已有本地安装包或希望使用 npx，可在第 1 步后跳到[使用安装包](#使用安装包)。
@@ -79,16 +81,16 @@ codex mcp get ego
 请列出 ego 服务当前可用的 MCP 工具，不要调用它们。
 ```
 
-当前版本在协议层列出 103 个只读站点工具和 12 个浏览器工具。部分客户端按需加载工具，可能需要先用 FindTool 查找。若客户端找不到浏览器，检查 `EGO_BIN` 是否指向 `ego-browser` 的绝对路径。需要多步查询指导时可继续[安装 Skill](#可选-skill)。
+0.5.0 在协议层列出 103 个只读站点工具和 15 个浏览器工具。部分客户端按需加载工具，可能需要先用 FindTool 查找。若客户端找不到浏览器，检查 `EGO_BIN` 是否指向 `ego-browser` 的绝对路径。需要多步查询指导时可继续[安装 Skill](#可选-skill)。
 
 ## 使用安装包
 
-以下示例使用 [0.4.0 版本](https://github.com/zerone-agents/ego-browser-mcp/releases/tag/v0.4.0)。
+以下示例使用 [0.5.0 版本](https://github.com/zerone-agents/ego-browser-mcp/releases/tag/v0.5.0)。
 
 **本地 tgz**　从 [GitHub Releases](https://github.com/zerone-agents/ego-browser-mcp/releases) 下载所需版本，或在源码目录执行 `pnpm pack:release` 生成安装包。在准备长期保留的安装目录中执行以下命令，将示例路径替换为实际文件路径。
 
 ```sh
-npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-0.4.0.tgz"
+npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-0.5.0.tgz"
 ./node_modules/.bin/ego-browser-mcp --version
 ./node_modules/.bin/ego-browser-mcp --skill-path
 ```
@@ -102,7 +104,7 @@ npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-0.4.0.tgz"
   "mcpServers": {
     "ego": {
       "command": "npx",
-      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.4.0"]
+      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.5.0"]
     }
   }
 }
@@ -124,7 +126,7 @@ if [ -f "$skill_src/SKILL.md" ] && [ ! -e "$skills_dir/ego-browser-mcp" ]; then
 fi
 ```
 
-使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.4.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改客户端权限。
+使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.5.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改客户端权限。
 
 ## Adapter 发现和复用
 

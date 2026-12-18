@@ -5,6 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createServer } from '../../src/mcp/server.js'
+import { Failure } from '../../src/core/cancellation/deadline.js'
 import { Space } from '../../src/browser/space.js'
 
 const site = 'https://www.npmjs.com'
@@ -13,7 +14,8 @@ const ref = randomUUID()
 const items = [{ name: 'Repository', role: 'text', ref }]
 const target = { ref, impact: 'Configure publishing for demo' }
 async function setup(timeout = 3000, idleMs = 5000) {
-  const state = { blocked: '', fail: false, cleanup: false, failResume: false }
+  const state = { blocked: '', fail: false, cleanup: false, failResume: false, failHandoff: false }
+  const scene = vi.fn<() => unknown>()
   const run = vi.fn(async (script: string, _timeout?: number, signal?: AbortSignal): Promise<unknown> => {
     if (script.includes('page.waitForTimeout(1000)')) {
       return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
@@ -22,12 +24,14 @@ async function setup(timeout = 3000, idleMs = 5000) {
       if (state.cleanup) throw Error('private')
       return true
     }
+    if (state.failHandoff && script.includes('task.handOff()')) throw new Failure('browser_unavailable')
     if (state.fail || (state.failResume && script.includes('waitForControl'))) throw Error('private')
     if (script.includes(')).spaceId')) return 123
     if (script.includes('page.snapshot()')) return 'a'.repeat(64)
     if (script.includes('task.newPage')) return 'p2'
+    if (script.includes('ego-mcp-scene')) return scene()
     if (script.includes('Runtime.evaluate')) {
-      if (state.blocked) return { blocked: state.blocked }
+      if (state.blocked) return { blocked: state.blocked, origin: 'https://example.com' }
       if (script.includes('screenshot\\\"}')) return { items, image: 'YWJj' }
       return { items }
     }
@@ -47,7 +51,7 @@ async function setup(timeout = 3000, idleMs = 5000) {
   }
   const start = async () => ({ sessionId: z.uuid().parse((await call('open', { url })).sessionId) })
   const done = () => run.mock.calls.filter(([s]) => s.includes('.finish(')).length
-  return { client, call, start, run, done, state }
+  return { client, call, start, run, done, state, scene }
 }
 
 it('lists browser tools by default and validates URLs before allocation', async () => {
@@ -290,4 +294,138 @@ it.each(['click', 'fill'])('does not dispatch %s after cancellation during the s
   await vi.waitFor(() => expect(a.done()).toBe(1))
   expect(a.run.mock.calls.some(([script]) => script.includes('Runtime.evaluate'))).toBe(false)
   await a.client.close()
+})
+
+it('requires explicit pixels and validates gestures before touching the page', async () => {
+  const { client, call, start, scene } = await setup()
+  const id = await start()
+  const canvas = randomUUID()
+  for (const [op, args] of [
+    ['key', { canvas, keys: ['w', 'w'] }],
+    ['key', { canvas, keys: ['w'], durationMs: 3001 }],
+    ['key', { canvas, keys: ['password'] }],
+    ['pointer', { gesture: { type: 'drag', x: 1, y: 2 } }],
+    ['screenshot', { canvas }],
+    ['screenshot', { mode: 'masked', canvas }],
+  ] as const)
+    expect(await call(op, { ...id, ...args })).toMatchObject({ code: 'invalid_arguments' })
+  expect(scene).not.toHaveBeenCalled()
+  const area = { x: 0, y: 0, width: 1, height: 1 }
+  const info = { viewport: area, devicePixelRatio: 1, canvases: [], pointerLocked: false }
+  scene
+    .mockReturnValueOnce({ info, area, origin: 'https://example.com' })
+    .mockReturnValueOnce({ dispatched: true })
+    .mockReturnValueOnce({ error: 'pointer_lock_unsupported' })
+    .mockReturnValueOnce({ info, area, origin: 'https://example.com' })
+    .mockReturnValueOnce({
+      info,
+      area,
+      origin: 'https://example.org',
+      image: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+    })
+    .mockReturnValueOnce({ blocked: 'login' })
+  expect(await call('canvas', id)).toMatchObject({ ...info, origin: 'https://example.com' })
+  expect(await call('key', { ...id, canvas, keys: ['w'] })).toMatchObject({ dispatched: true })
+  expect(await call('pointer', { ...id, gesture: { type: 'move', x: 5, y: 5, dx: 1, dy: 0 } })).toMatchObject(
+    { code: 'pointer_lock_unsupported' },
+  )
+  const pixels = { ...id, mode: 'pixels' }
+  expect(await call('screenshot', pixels)).toMatchObject({ code: 'screenshot_unavailable' })
+  expect(await call('screenshot', pixels)).toMatchObject({
+    pixelWidth: 1,
+    pixelHeight: 1,
+    mode: 'pixels',
+    origin: 'https://example.org',
+  })
+  expect(await call('screenshot', pixels)).toMatchObject({ status: 'handoff', code: 'login' })
+  expect(await call('canvas', id)).toMatchObject({ code: 'paused' })
+  await call('end', id)
+  await client.close()
+})
+
+it('rechecks a fresh document after dispatch and reports the new origin on handoff', async () => {
+  const { client, call, start, scene, state } = await setup()
+  const id = await start()
+  scene.mockReturnValueOnce({ dispatched: true, origin: site })
+  state.blocked = 'login'
+  expect(await call('pointer', { ...id, gesture: { type: 'click', x: 10, y: 20 } })).toMatchObject({
+    code: 'login',
+    status: 'handoff',
+    origin: 'https://example.com',
+    dispatched: true,
+  })
+  await call('end', id)
+  await client.close()
+})
+
+it('never reports successful dispatch when the current document cannot be checked', async () => {
+  const { client, call, start, scene, state } = await setup()
+  const id = await start()
+  scene.mockImplementationOnce(() => {
+    state.fail = true
+    return { dispatched: true, origin: site }
+  })
+  const result = await call('key', { ...id, canvas: randomUUID(), keys: ['w'] })
+  expect(result).toMatchObject({
+    status: 'error',
+    code: 'post_dispatch_unverified',
+    dispatched: true,
+    retryable: false,
+  })
+  expect(result).not.toHaveProperty('origin')
+  state.fail = false
+  await call('end', id)
+  await client.close()
+})
+
+it.each(['recovered', 'failed'])(
+  'preserves the challenge and reports input recovery: %s',
+  async (inputRelease) => {
+    const { client, call, start, scene } = await setup()
+    const id = await start()
+    scene.mockReturnValueOnce({
+      origin: 'https://example.com',
+      blocked: 'verification',
+      dispatched: true,
+      inputRelease,
+    })
+    const response = await call('key', { ...id, canvas: randomUUID(), keys: ['w'] })
+    expect(response).toMatchObject({
+      status: 'handoff',
+      code: 'verification',
+      origin: 'https://example.com',
+      inputRelease,
+    })
+    if (inputRelease === 'failed') expect(response.residual).toEqual([id.sessionId])
+    else expect(response).not.toHaveProperty('residual')
+    await call('end', id)
+    await client.close()
+  },
+)
+
+it.each([
+  { path: 'scene', cleanup: false, inputRelease: 'failed' },
+  { path: 'guard', cleanup: true, inputRelease: 'recovered' },
+  { path: 'guard', cleanup: false, inputRelease: 'recovered' },
+])('keeps verification when handoff fails after $path (cleanup failure: $cleanup)', async ({ path, cleanup, inputRelease }) => {
+  const { client, call, start, scene, state, done } = await setup()
+  const id = await start()
+  state.failHandoff = true
+  state.cleanup = cleanup
+  if (path === 'guard') state.blocked = 'verification'
+  scene.mockReturnValueOnce({
+    ...(path === 'scene' && { blocked: 'verification' }),
+    origin: 'https://example.com', dispatched: true, inputRelease,
+  })
+  const response = await call('key', { ...id, canvas: randomUUID(), keys: ['w'] })
+  expect(response).toMatchObject({
+    status: 'error', code: 'verification', handoffError: 'browser_unavailable',
+    cleanupFailed: cleanup, dispatched: true, retryable: false, inputRelease,
+    residual: cleanup || inputRelease === 'failed' ? [id.sessionId] : [],
+  })
+  expect(response).not.toHaveProperty('handoffSpaceId')
+  expect(response).not.toHaveProperty('action')
+  expect(done()).toBe(1)
+  expect(await call('resume', id)).toMatchObject({ code: 'invalid_session' })
+  await client.close()
 })

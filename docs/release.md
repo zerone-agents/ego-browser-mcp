@@ -11,7 +11,7 @@ pnpm build
 pnpm test:coverage
 pnpm pack:release
 pnpm test:package
-npm publish ./release/zerone-agents-ego-browser-mcp-0.4.0.tgz --dry-run --ignore-scripts --access public
+npm publish ./release/zerone-agents-ego-browser-mcp-0.5.0.tgz --dry-run --ignore-scripts --access public
 ```
 
 `pack:release` 在临时目录重新编译，防止旧 dist 文件混入。它以 Git 反向校验补丁，打包修正后的内置 Adapter、清单、上游许可证和变更说明。运行时以及 SDK 来自固定版本的 npm 依赖。终端用户不需要安装 pnpm 或手动打补丁。ego-lite 单独安装。
@@ -29,7 +29,7 @@ GitHub Actions 中手动运行 [Release](../.github/workflows/release.yml) 会�
 
 ## 正式发布
 
-将 `package.json` 的版本变更合并到 main，确认预演通过。获得发布授权后，对已验收的 main 提交推送对应的稳定版标签，例如 `v0.4.0`。工作流会拒绝版本不符、预发布标签及未合入 main 的提交。
+将 `package.json` 的版本变更合并到 main，确认预演通过。获得发布授权后，对已验收的 main 提交推送对应的稳定版标签，例如 `v0.5.0`。工作流会拒绝版本不符、预发布标签及未合入 main 的提交。
 
 Node 22、24 均通过后，工作流将已经试装过的 Node 24 构建产物发布到 npm，再创建 GitHub Release，附上同一份 tgz、独立 Skill 压缩包和 SHA256SUMS。使用 `sha256sum -c SHA256SUMS` 校验下载内容，macOS 可用 `shasum -a 256 -c SHA256SUMS`。
 
