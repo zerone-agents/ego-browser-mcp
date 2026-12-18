@@ -120,15 +120,18 @@ it('moves and turns in WebGL with trusted input, releases controls and captures 
       role: 'heading',
       name: '100 80 false false',
     })
-    const blurred = await client.callTool({
-      name: 'browser.pointer',
-      arguments: { sessionId, canvas, gesture: { type: 'drag', x: 40, y: 80, endX: 120, endY: 80 } },
-    })
-    expect(blurred.structuredContent).toMatchObject({ code: 'focus_lost' })
-    expect((await call('snapshot')).data.items).toContainEqual({
-      role: 'heading',
-      name: '100 80 false false',
-    })
+    for (const drag of [
+      { canvas, gesture: { type: 'drag', x: 40, y: 80, endX: 120, endY: 80 } },
+      { gesture: { type: 'drag', x: 72, y: 112, endX: 152, endY: 112 } },
+    ]) {
+      await call('canvas', { canvas })
+      const blurred = await client.callTool({ name: 'browser.pointer', arguments: { sessionId, ...drag } })
+      expect(blurred.structuredContent).toMatchObject({ code: 'focus_lost' })
+      expect((await call('snapshot')).data.items).toContainEqual({
+        role: 'heading',
+        name: '100 80 false false',
+      })
+    }
     await call('pointer', { canvas, gesture: { type: 'move', x: 120, y: 60, dx: 10, dy: 5 } })
     await call('pointer', { gesture: { type: 'click', x: 100, y: 100 } })
     await call('canvas', { canvas })

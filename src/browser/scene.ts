@@ -68,9 +68,8 @@ export function sceneView(cmd: SceneCommand, point?: Point, focus = false) {
   if (cmd.op === 'canvas' && !focus) return { info, area }
   if (cmd.op !== 'screenshot' && (state.lostFocus || document.hidden)) return { error: 'focus_lost' }
   if (target && document.activeElement === target) state.focusedCanvas = target
-  if (cmd.op === 'key' || focus || (target && state.focusedCanvas === target)) {
-    if (document.activeElement !== target) return { error: 'focus_lost' }
-  }
+  if ((cmd.op === 'key' || focus) && document.activeElement !== target) return { error: 'focus_lost' }
+  if (state.focusedCanvas && document.activeElement !== state.focusedCanvas) return { error: 'focus_lost' }
   if (point) {
     if (document.pointerLockElement) return { error: 'pointer_lock_unsupported' }
     if (point.x < 0 || point.y < 0 || point.x >= area.width || point.y >= area.height)
@@ -84,6 +83,13 @@ export function sceneView(cmd: SceneCommand, point?: Point, focus = false) {
       )
     )
       return { error: 'unsafe_target' }
+    // Viewport drags keep viewport coordinates. Only the starting hit owns
+    // focus tracking, never an endpoint visited during preflight or motion.
+    if (cmd.op === 'pointer' && !target && cmd.args.gesture.type === 'drag') {
+      const { x, y } = cmd.args.gesture
+      if (point.x === x && point.y === y && hit.tagName === 'CANVAS' && hit === document.activeElement)
+        state.focusedCanvas = hit
+    }
   }
   return { info, area }
 }

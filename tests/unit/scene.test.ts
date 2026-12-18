@@ -234,3 +234,27 @@ it('reports a failed emergency release while preserving the SDK failure', async 
   expect(call).toMatchObject({ inputRelease: 'failed' })
   await space.close()
 })
+
+it('tracks a focused canvas only at the start of a viewport drag', () => {
+  const node = { tagName: 'CANVAS', closest: () => null }
+  const doc = {
+    activeElement: node as object | null,
+    querySelectorAll: () => [],
+    elementFromPoint: () => node,
+  }
+  for (const [key, value] of Object.entries({
+    document: doc, innerWidth: 300, innerHeight: 200, devicePixelRatio: 1,
+    canvasIds: new WeakMap(), watching: true, lostFocus: false, focusedCanvas: undefined,
+  })) vi.stubGlobal(key, value)
+  const drag = pointer('drag')
+  const start = { x: 0, y: 0 }
+  const end = { x: 24, y: 16 }
+  expect(sceneView(pointer('click'), start).error).toBeUndefined()
+  expect(sceneView(drag, end).error).toBeUndefined()
+  doc.activeElement = null
+  expect(sceneView(drag, start).error).toBeUndefined()
+  doc.activeElement = node
+  expect(sceneView(drag, start).error).toBeUndefined()
+  doc.activeElement = null
+  expect(sceneView(drag, end).error).toBe('focus_lost')
+})
