@@ -9,6 +9,7 @@ Stop related calls. Preserve partial results and relay the returned `action`, `s
 
 ## Other outcomes
 
+- `handoffError` — Control transfer failed. Report the original reason in `code` and the transfer error separately. Check `cleanupFailed` and `residual`. Do not claim the page was handed off, call `browser.resume`, or replay the gesture.
 - No tools or `unknown_tool` — Refresh discovery. Check deferred tools, the server version and the active client connection. A server with this change lists browser tools even without site configuration.
 - `permission_denied` — Stop and ask the user to check website access in Ego Lite. Do not retry automatically or switch tools to get around the restriction.
 - `invalid_arguments` — Check required fields and ranges against the current schema. Correct clear input errors. Ask for missing context when needed.

@@ -5,6 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createServer } from '../../src/mcp/server.js'
+import { Failure } from '../../src/core/cancellation/deadline.js'
 import { Space } from '../../src/browser/space.js'
 
 const site = 'https://www.npmjs.com'
@@ -13,7 +14,7 @@ const ref = randomUUID()
 const items = [{ name: 'Repository', role: 'text', ref }]
 const target = { ref, impact: 'Configure publishing for demo' }
 async function setup(timeout = 3000, idleMs = 5000) {
-  const state = { blocked: '', fail: false, cleanup: false, failResume: false }
+  const state = { blocked: '', fail: false, cleanup: false, failResume: false, failHandoff: false }
   const scene = vi.fn<() => unknown>()
   const run = vi.fn(async (script: string, _timeout?: number, signal?: AbortSignal): Promise<unknown> => {
     if (script.includes('page.waitForTimeout(1000)')) {
@@ -23,6 +24,7 @@ async function setup(timeout = 3000, idleMs = 5000) {
       if (state.cleanup) throw Error('private')
       return true
     }
+    if (state.failHandoff && script.includes('task.handOff()')) throw new Failure('browser_unavailable')
     if (state.fail || (state.failResume && script.includes('waitForControl'))) throw Error('private')
     if (script.includes(')).spaceId')) return 123
     if (script.includes('page.snapshot()')) return 'a'.repeat(64)
@@ -400,3 +402,30 @@ it.each(['recovered', 'failed'])(
     await client.close()
   },
 )
+
+it.each([
+  { path: 'scene', cleanup: false, inputRelease: 'failed' },
+  { path: 'guard', cleanup: true, inputRelease: 'recovered' },
+  { path: 'guard', cleanup: false, inputRelease: 'recovered' },
+])('keeps verification when handoff fails after $path (cleanup failure: $cleanup)', async ({ path, cleanup, inputRelease }) => {
+  const { client, call, start, scene, state, done } = await setup()
+  const id = await start()
+  state.failHandoff = true
+  state.cleanup = cleanup
+  if (path === 'guard') state.blocked = 'verification'
+  scene.mockReturnValueOnce({
+    ...(path === 'scene' && { blocked: 'verification' }),
+    origin: 'https://example.com', dispatched: true, inputRelease,
+  })
+  const response = await call('key', { ...id, canvas: randomUUID(), keys: ['w'] })
+  expect(response).toMatchObject({
+    status: 'error', code: 'verification', handoffError: 'browser_unavailable',
+    cleanupFailed: cleanup, dispatched: true, retryable: false, inputRelease,
+    residual: cleanup || inputRelease === 'failed' ? [id.sessionId] : [],
+  })
+  expect(response).not.toHaveProperty('handoffSpaceId')
+  expect(response).not.toHaveProperty('action')
+  expect(done()).toBe(1)
+  expect(await call('resume', id)).toMatchObject({ code: 'invalid_session' })
+  await client.close()
+})

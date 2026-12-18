@@ -12,6 +12,8 @@ export type BrowserOptions = {
   idleMs?: number
 }
 
+type SessionCall = BrowserCall & { pendingHandoff?: string }
+
 class Session {
   readonly id = randomUUID()
   readonly space: Space
@@ -99,7 +101,7 @@ export class BrowserSessions {
     clearTimeout(this.idle)
     this.busy = true
     const clock = deadline(AbortSignal.any([signal, this.shutdown.signal]), this.timeout)
-    const access: BrowserCall = {
+    const access: SessionCall = {
       signal: clock.signal,
       check: clock.remaining,
     }
@@ -123,9 +125,11 @@ export class BrowserSessions {
     } catch (error) {
       const cause: unknown = clock.signal.reason ?? error
       const residual = await this.release()
-      const code = cause instanceof Failure ? cause.code : 'execution_failed'
+      const failure = cause instanceof Failure ? cause.code : 'execution_failed'
+      const code = access.pendingHandoff ?? failure
       record(code)
       return reply(code, {
+        ...(access.pendingHandoff && { handoffError: failure, cleanupFailed: !!residual, origin: session.origin }),
         ...(access.dispatched && { dispatched: true, retryable: false }),
         ...(access.inputRelease && { inputRelease: access.inputRelease }),
         residual: residual || access.inputRelease === 'failed' ? [session.id] : [],
@@ -139,7 +143,7 @@ export class BrowserSessions {
     }
   }
 
-  private async dispatch(session: Session, cmd: Command, access: BrowserCall) {
+  private async dispatch(session: Session, cmd: Command, access: SessionCall) {
     const { space, id: sessionId } = session
     const info = () => ({ sessionId, origin: session.origin, ...space.list() })
     const inspect = async (request: PageRequest) => {
@@ -149,7 +153,9 @@ export class BrowserSessions {
     }
     const handoff = async (reason: string, details: Record<string, unknown> = {}) => {
       session.items = []
+      access.pendingHandoff = reason
       const handoffSpaceId = await space.handoff(access)
+      delete access.pendingHandoff
       session.paused = true
       return reply(reason, {
         ...info(),
