@@ -41,7 +41,7 @@ ego-lite 将 TaskSpace 名称直接显示在界面上。服务在标题后附加
 
 ## Canvas 与 WebGL
 
-本节适用于包含 [#16](https://github.com/zerone-agents/ego-browser-mcp/issues/16) 的源码。已发布的 0.4.0 不支持这些操作。以客户端发现的工具和参数为准。以下请求在同一连接调用，均需填入 `browser.open` 返回的 `sessionId`。
+从 0.5.0 起支持以下操作。以客户端发现的工具和参数为准。以下请求在同一连接调用，均需填入 `browser.open` 返回的 `sessionId`。
 
 | 工具 | 除 sessionId 外的示例参数 | 行为 |
 | --- | --- | --- |
