@@ -21,7 +21,7 @@
 项目地址 https://github.com/zerone-agents/ego-browser-mcp
 
 1. 阅读项目 README，检查已有配置、Node.js 和 ego-lite。保留客户端权限策略和其他服务，不覆盖同名配置。若无法确定目标客户端，请先问我。
-2. 使用官方 npm 包 @zerone-agents/ego-browser-mcp。选择源码安装时，按 README 用 pnpm 构建并运行 doctor。
+2. 用 npm 安装官方包 @zerone-agents/ego-browser-mcp。
 3. 确保客户端能找到 ego-browser。将配套的 ego-browser-mcp Skill 放入客户端的 skills 目录。
 4. 保留客户端的工具确认流程，不需要配置命令或网站授权。不要导入浏览器资料、读取私人内容或索取登录凭据。
 5. 验证 MCP 初始化和工具列表，检查 browser.open 和兼容的只读查询工具是否可发现。最后告诉我安装版本、配置和 Skill 路径、验证结果，以及是否需要重启客户端。无法完成的步骤请说明原因。
