@@ -1,6 +1,5 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { expect, it, vi } from 'vitest'
 import { createServer } from '../../src/mcp/server.js'
@@ -24,7 +23,7 @@ const html = `<!doctype html><title>Package settings</title>
   <button form="settings" onclick="document.querySelector('h2').textContent='Saved'">Save</button></section>
   <h2>Review settings</h2>
   <h2>扫码登录设置</h2><h2>扫码登录通知</h2><h2>Sign in with Google is enabled</h2>`
-it('reviews an isolated npm publishing form across browser calls without submitting', async () => {
+it('reviews an isolated npm publishing form across browser calls with an inert save button', async () => {
   let closed = false
   let manual = false
   // In the automated run, change the fixture heading before the next
@@ -76,18 +75,13 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     if (script.includes('.finish(')) closed = true
     return result
   }
-  const client = new Client({ name: 'fixture', version: '1' }, { capabilities: { elicitation: { form: {} } } })
-  client.setRequestHandler(ElicitRequestSchema, async ({ params }) =>
-    params.message.includes('Save') ? { action: 'decline' } : { action: 'accept', content: { approve: true } },
-  )
+  const client = new Client({ name: 'fixture', version: '1' })
   const server = createServer(
-    () => new Set(),
     async () => {
       throw Error()
     },
     30000,
     {
-      origins: () => new Set([origin]),
       create: (id, title) => new Space(id, title, run),
     },
   )
@@ -95,6 +89,7 @@ it('reviews an isolated npm publishing form across browser calls without submitt
   await server.connect(a)
   await client.connect(b)
   let sessionId: string | undefined
+  let currentOrigin: string | undefined
   const call = async (name: string, args: object = {}, code: string | null = null) => {
     const response = await client.callTool({
       name: 'browser.' + name,
@@ -107,6 +102,7 @@ it('reviews an isolated npm publishing form across browser calls without submitt
       expect(response.content).toMatchObject([{ type: 'text' }, { type: 'image', mimeType: 'image/png' }])
     const view = z
       .object({
+        origin: z.string().optional(),
         code: z.string().nullable(),
         status: z.string(),
         handoffSpaceId: z.number().optional(),
@@ -121,6 +117,7 @@ it('reviews an isolated npm publishing form across browser calls without submitt
       expect(view.status).toBe('handoff')
       expect(view.handoffSpaceId).toBeDefined()
     }
+    currentOrigin = view.origin
     sessionId ??= view.sessionId
     return view.items ?? []
   }
@@ -197,13 +194,14 @@ it('reviews an isolated npm publishing form across browser calls without submitt
     await call(
       'click',
       { ref: review.find((item) => item.name === 'Save')?.ref, impact: 'Save settings' },
-      'confirmation_required',
     )
-    expect(await call('snapshot')).toContainEqual({ name: 'Review settings' })
-    await call('tabs', { mode: 'new', url: origin + '/' })
+    expect(await call('snapshot')).toContainEqual({ name: 'Saved' })
+    await call('tabs', { mode: 'new', url: 'https://example.com/' })
+    expect(currentOrigin).toBe('https://example.com')
     await call('scroll', { delta: 80 })
     await call('wait', { ms: 50 })
     await call('tabs', { mode: 'switch', tab: 'p1' })
+    expect(currentOrigin).toBe(origin)
     const original = await call('tabs', { mode: 'close', tab: 'p2' })
     expect(original.filter((item) => item.filled)).toHaveLength(3)
     await call('end')

@@ -1,21 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createServer } from '../../src/mcp/server.js'
 import { Space } from '../../src/browser/space.js'
-import { origins } from '../../src/browser/tools.js'
 
 const site = 'https://www.npmjs.com'
 const url = site + '/package/demo/access'
 const ref = randomUUID()
 const items = [{ name: 'Repository', role: 'text', ref }]
 const target = { ref, impact: 'Configure publishing for demo' }
-async function setup(form = true, timeout = 3000, idleMs = 5000) {
-  const permissions = new Set([site])
-  const state = { allow: true, blocked: '', fail: false, cleanup: false, failResume: false, revoke: false }
+async function setup(timeout = 3000, idleMs = 5000) {
+  const state = { blocked: '', fail: false, cleanup: false, failResume: false }
   const run = vi.fn(async (script: string, _timeout?: number, signal?: AbortSignal): Promise<unknown> => {
     if (script.includes('page.waitForTimeout(1000)')) {
       return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
@@ -35,22 +32,11 @@ async function setup(form = true, timeout = 3000, idleMs = 5000) {
     }
     return true
   })
-  const server = createServer(() => new Set(['browser.open']), vi.fn(), timeout, {
-    origins: () => permissions,
+  const server = createServer(vi.fn(), timeout, {
     create: (id, title) => new Space(id, title, run),
     idleMs,
   })
-  const client = new Client(
-    { name: 'test', version: '1' },
-    { capabilities: form ? { elicitation: { form: {} } } : {} },
-  )
-  const prompts: string[] = []
-  if (form)
-    client.setRequestHandler(ElicitRequestSchema, async (request) => {
-      prompts.push(request.params.message)
-      if (state.revoke) permissions.clear()
-      return state.allow ? { action: 'accept', content: { approve: true } } : { action: 'decline' }
-    })
+  const client = new Client({ name: 'test', version: '1' })
   const [a, b] = InMemoryTransport.createLinkedPair()
   await server.connect(a)
   await client.connect(b)
@@ -60,14 +46,12 @@ async function setup(form = true, timeout = 3000, idleMs = 5000) {
   }
   const start = async () => ({ sessionId: z.uuid().parse((await call('open', { url })).sessionId) })
   const done = () => run.mock.calls.filter(([s]) => s.includes('.finish(')).length
-  return { client, permissions, call, start, run, done, state, prompts }
+  return { client, call, start, run, done, state }
 }
 
-it('keeps browser grants separate and validates URLs and strict inputs before allocation', async () => {
-  expect(origins({ EGO_BROWSER_ORIGINS: site + ',*,http://demo,https://*.example.org' })).toEqual(new Set([site]))
-  expect(origins({ EGO_BROWSER_ORIGINS_FILE: '/missing/permissions', EGO_BROWSER_ORIGINS: site }).size).toBe(0)
-  const { permissions, client, call, run } = await setup()
-  const list = (await client.listTools()).tools
+it('lists browser tools by default and validates URLs before allocation', async () => {
+  const { client, call, run } = await setup()
+  const list = (await client.listTools()).tools.filter(t => t.name.startsWith('browser.'))
   expect(list).toHaveLength(12)
   expect(list.every((t) => t.name.startsWith('browser.') && t.inputSchema.additionalProperties === false)).toBe(
     true,
@@ -83,14 +67,10 @@ it('keeps browser grants separate and validates URLs and strict inputs before al
   }
   expect(await call('open', { url, script: 'alert(1)' })).toMatchObject({ code: 'invalid_arguments' })
   expect(await call('evaluate')).toMatchObject({ code: 'unknown_tool' })
-  expect(await call('open', { url: site + '.evil.net' })).toMatchObject({ code: 'permission_denied' })
-  permissions.clear()
-  expect((await client.listTools()).tools).toEqual([])
-  expect(await call('open', { url })).toMatchObject({ code: 'permission_denied' })
   expect(run).not.toHaveBeenCalled()
 })
 
-it('isolates npm sessions, pauses, requires real client confirmation and reviews the form', async () => {
+it('isolates npm sessions, pauses, resumes without elicitation and reviews the form', async () => {
   const a = await setup(),
     b = await setup()
   const [id, other] = await Promise.all([a.start(), b.start()])
@@ -99,45 +79,34 @@ it('isolates npm sessions, pauses, requires real client confirmation and reviews
   expect(await a.call('resume', id)).toMatchObject({ code: 'not_paused' })
   expect(await a.call('handoff', id)).toMatchObject({ status: 'handoff', handoffSpaceId: 123 })
   expect(await a.call('click', { ...id, ...target })).toMatchObject({ code: 'paused' })
-  a.state.allow = false
-  expect(await a.call('resume', id)).toMatchObject({ code: 'confirmation_required' })
-  a.state.allow = true
   a.state.failResume = true
   expect(await a.call('resume', id)).toMatchObject({ code: 'paused' })
   a.state.failResume = false
   expect(await a.call('resume', id)).toMatchObject({ items })
   expect(await a.call('fill', { ...id, ...target, value: 'demo' })).toMatchObject({ status: 'ok' })
-  expect(a.prompts.at(-1)).toContain('Repository')
   expect(await a.call('click', { ...id, ...target, approved: true })).toMatchObject({ code: 'invalid_arguments' })
   expect(await a.call('click', { ...id, ...target, ref: randomUUID() })).toMatchObject({ code: 'stale_ref' })
-  a.state.allow = false
-  const count = a.run.mock.calls.length
-  expect(await a.call('click', { ...id, ...target })).toMatchObject({ code: 'confirmation_required' })
-  expect(a.run).toHaveBeenCalledTimes(count)
-  a.state.allow = true
   expect(await a.call('click', { ...id, ...target })).toMatchObject({ status: 'ok' })
-  expect(a.prompts.at(-1)).toContain(target.impact)
   expect(await a.call('end', id)).toMatchObject({ status: 'ok' })
   expect(a.done()).toBe(1)
   expect(b.done()).toBe(0)
-  b.permissions.clear()
-  expect(await b.call('snapshot', other)).toMatchObject({ code: 'permission_denied' })
+  expect(await b.call('snapshot', other)).toMatchObject({ status: 'ok' })
+  await b.call('end', other)
   expect(b.done()).toBe(1)
 })
 
 it('limits navigation and tab changes to owned labels, and returns masked screenshots', async () => {
-  const { start, call, client } = await setup(false)
+  const { start, call, client } = await setup()
   const id = await start()
   const tabs = (mode: string, args = {}) => call('tabs', { ...id, mode, ...args })
-  expect(await call('click', { ...id, ...target })).toMatchObject({ code: 'confirmation_required' })
-  expect(await call('navigate', { ...id, url: 'https://other.com' })).toMatchObject({ code: 'permission_denied' })
+  expect(await call('click', { ...id, ref })).toMatchObject({ status: 'ok' })
+  expect(await call('navigate', { ...id, url: 'https://other.com' })).toMatchObject({ items })
   expect(await call('navigate', { ...id, url })).toMatchObject({ items })
   expect(await tabs('list')).toMatchObject({ tabs: ['p1'] })
   expect(await tabs('new')).toMatchObject({ code: 'invalid_arguments' })
-  expect(await tabs('new', { url: 'https://other.com' })).toMatchObject({ code: 'permission_denied' })
   expect(await tabs('close', { tab: 'p1' })).toMatchObject({ code: 'invalid_arguments' })
   expect(await tabs('switch', { tab: 'p9' })).toMatchObject({ code: 'invalid_arguments' })
-  expect(await tabs('new', { url })).toMatchObject({ active: 'p2' })
+  expect(await tabs('new', { url: 'https://other.com' })).toMatchObject({ active: 'p2' })
   expect(await tabs('switch', { tab: 'p1' })).toMatchObject({ active: 'p1' })
   expect(await tabs('close', { tab: 'p1' })).toMatchObject({ tabs: ['p2'], active: 'p2' })
   expect(await call('scroll', { ...id, delta: 120 })).toMatchObject({ items })
@@ -157,7 +126,7 @@ it.each(['login', 'verification', 'origin'])('preserves the handed-off space on 
 })
 
 it('cleans up on errors, timeouts, idle expiry and disconnect, and permits recovery', async () => {
-  const a = await setup(true, 100, 100)
+  const a = await setup(100, 100)
   a.state.fail = true
   expect(await a.call('open', { url })).toMatchObject({ code: 'execution_failed' })
   expect(a.done()).toBe(1)
@@ -197,18 +166,14 @@ it('drains late allocations on cancellation without navigating', async () => {
   expect(a.run.mock.calls[1]?.[0]).toContain('id=42')
 })
 
-it('checks grants again after elicitation and rejects secret input before preview', async () => {
+it('rejects missing and sensitive fill values before dispatch', async () => {
   const a = await setup()
   const id = await a.start()
   expect(await a.call('fill', { ...id, ...target, value: 'Bearer private' })).toMatchObject({
     code: 'invalid_arguments',
   })
-  expect(a.prompts).toEqual([])
-  a.state.revoke = true
-  const count = a.run.mock.calls.length
-  expect(await a.call('click', { ...id, ...target })).toMatchObject({ code: 'permission_denied' })
-  expect(a.run).toHaveBeenCalledTimes(count + 1)
-  expect(a.done()).toBe(1)
+  expect(await a.call('fill', { ...id, ref })).toMatchObject({ code: 'invalid_arguments' })
+  await a.client.close()
 })
 
 it('gives equal public titles distinct space names and keeps the session UUID private to the protocol', async () => {
@@ -237,7 +202,7 @@ it('defaults to the hostname without exposing the URL path', async () => {
   await a.client.close()
 })
 
-it('rejects invalid tab commands and unauthorized destinations before checking the live page', async () => {
+it('rejects invalid tab commands and invalid destinations before checking the live page', async () => {
   const a = await setup()
   const id = await a.start()
   a.state.blocked = 'login'
@@ -252,21 +217,21 @@ it('rejects invalid tab commands and unauthorized destinations before checking t
   }
   for (const op of ['tabs', 'navigate']) {
     expect(
-      await a.call(op, { ...id, ...(op === 'tabs' && { mode: 'new' }), url: 'https://other.org' }),
-    ).toMatchObject({ code: 'permission_denied' })
+      await a.call(op, { ...id, ...(op === 'tabs' && { mode: 'new' }), url: 'http://other.org' }),
+    ).toMatchObject({ code: 'invalid_arguments' })
   }
   expect(a.run).not.toHaveBeenCalled()
   expect(await a.call('snapshot', id)).toMatchObject({ status: 'handoff', code: 'login' })
   await a.client.close()
 })
 
-it.each([true, false])('reports failed revocation cleanup even with discovery first (%s)', async (listFirst) => {
+it('keeps discovery side-effect free and reports failed cleanup on end', async () => {
   const a = await setup()
   const id = await a.start()
   a.state.cleanup = true
-  a.permissions.clear()
-  if (listFirst) expect((await a.client.listTools()).tools).toEqual([])
-  expect(await a.call('snapshot', id)).toMatchObject({ code: 'permission_denied', residual: [id.sessionId] })
+  await a.client.listTools()
+  expect(a.done()).toBe(0)
+  expect(await a.call('end', id)).toMatchObject({ code: 'cleanup_failed', residual: [id.sessionId] })
   expect(a.done()).toBe(1)
   await a.client.close()
 })
@@ -309,24 +274,21 @@ it.each(['login', 'verification', ''])('checks only the guard when snapshot fail
   await a.client.close()
 })
 
-it.each(['click', 'fill'])('does not dispatch %s if the origin is revoked during the confirmed snapshot', async op => {
+it.each(['click', 'fill'])('does not dispatch %s after cancellation during the snapshot', async op => {
   const a = await setup()
-  try {
-    const id = await a.start()
-    a.run.mockClear()
-    a.run.mockImplementationOnce(async script => {
-      expect(a.prompts).toHaveLength(1)
-      expect(script).toContain('page.snapshot()')
-      a.permissions.delete(site)
-      return 'a'.repeat(64)
-    })
-    const args = { ...id, ...target, ...(op === 'fill' ? { value: 'demo' } : {}) }
-    expect(await a.call(op, args)).toMatchObject({ code: 'permission_denied', residual: [] })
-    expect(a.run.mock.calls.some(([script]) => script.includes('Runtime.evaluate'))).toBe(false)
-    expect(a.done()).toBe(1)
-    a.permissions.add(site)
-    expect(await a.call('snapshot', id)).toMatchObject({ code: 'invalid_session' })
-  } finally {
-    await a.client.close()
-  }
+  const id = await a.start()
+  a.run.mockClear()
+  let finish = (_digest: string) => {}
+  const snapshot = new Promise<string>(resolve => { finish = resolve })
+  a.run.mockImplementationOnce(() => snapshot)
+  const stop = new AbortController()
+  const args = { ...id, ref, ...(op === 'fill' ? { value: 'demo' } : {}) }
+  const result = a.client.callTool({ name: 'browser.' + op, arguments: args }, undefined, { signal: stop.signal })
+  await vi.waitFor(() => expect(a.run).toHaveBeenCalled())
+  stop.abort()
+  await expect(result).rejects.toThrow()
+  finish('a'.repeat(64))
+  await vi.waitFor(() => expect(a.done()).toBe(1))
+  expect(a.run.mock.calls.some(([script]) => script.includes('Runtime.evaluate'))).toBe(false)
+  await a.client.close()
 })

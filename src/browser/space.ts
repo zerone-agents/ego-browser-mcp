@@ -6,13 +6,14 @@ import type { PageRequest } from './page.js'
 
 export interface BrowserCall {
   signal: AbortSignal
-  /** Verify current origin access and cancellation, then return the remaining time. */
+  /** Check cancellation, then return the remaining time. */
   check(): number
 }
 
 const tab = z.string().regex(/^p[1-9]\d*$/)
 const view = z
   .object({
+    origin: z.string().optional(),
     blocked: z.enum(['login', 'verification', 'origin']).optional(),
     error: z.enum(['stale_ref', 'invalid_arguments']).optional(),
     applied: z.literal(true).optional(),
@@ -47,7 +48,7 @@ export class Space {
   }
 
   private async command(call: BrowserCall, script: string) {
-    // A snapshot and its action are separate CLI calls. Grants can change between them.
+    // A snapshot and its action are separate CLI calls. Check the deadline before both.
     return this.run(this.handle.prefix(this.active) + script, call.check(), call.signal)
   }
 
@@ -66,7 +67,7 @@ export class Space {
         // The SDK snapshot stays private. Only its semantic control digest
         // crosses the CLI boundary, never the labels, URLs or field values.
         digest = z.string().regex(/^[a-f0-9]{64}$/).parse(await this.command(call, `
-          if (new URL(await page.url()).origin !== ${JSON.stringify(data.origin)}) throw Error()
+          if (new URL(await page.url()).protocol !== "https:") throw Error()
           const {createHash} = await import('node:crypto')
           const rows = (await page.snapshot()).split("\\n")
             .filter(line => /^\\s*(button|textbox|combobox|checkbox|radio|listbox|switch|option)\\b/.test(line))
@@ -74,7 +75,7 @@ export class Space {
           emit(createHash('sha256').update(JSON.stringify(rows)).digest('hex'))`))
       } catch (error) {
         call.check()
-        const guard = await this.evaluate(call, { origin: data.origin, action: 'guard' }, '').catch(() => undefined)
+        const guard = await this.evaluate(call, { action: 'guard' }, '').catch(() => undefined)
         if (guard?.blocked) return guard
         throw error
       }
@@ -84,7 +85,7 @@ export class Space {
 
   private async evaluate(call: BrowserCall, data: PageRequest, digest: string) {
     const expression =
-      '(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ',' + JSON.stringify(digest) + ')'
+      '({origin: location.protocol === "https:" ? location.origin : undefined, ...(' + inspectPage.toString() + ')(' + JSON.stringify(data) + ',' + sensitive.toString() + ',' + JSON.stringify(digest) + ')})'
     return view.parse(
       await this.command(
         call,

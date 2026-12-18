@@ -10,7 +10,6 @@ const entry = resolve(live ? 'dist/main.js' : 'tests/fixtures/offline.mjs')
 const home = await mkdtemp(resolve(tmpdir(), 'codex-ego-'))
 const config = { command: process.execPath, args: [entry], env: {
   ...(live ? {} : { EGO_TEST_CRASH: '1' }),
-  EGO_ADAPTER_GRANTS: 'bilibili.search,bilibili.video,bilibili.ranking,reddit.search',
   EGO_BIN: process.env.EGO_BIN || 'ego-browser',
 } }
 const child = spawn('codex', ['app-server'], { env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe','pipe','inherit'] })
@@ -31,8 +30,11 @@ async function connect() {
   const { thread } = await call('thread/start', { ephemeral: true, config: { mcp_servers: { ego: config } } })
   const { data } = await call('mcpServerStatus/list', { threadId: thread.id, serverName: 'ego' })
   const names = Object.keys(data.find(s => s.name === 'ego')?.tools ?? {})
-  console.log(names)
-  assert.deepEqual(names.sort(), ['bilibili.ranking', 'bilibili.search', 'bilibili.video', 'reddit.search'])
+  console.log('Discovered tools:', names.length)
+  assert.equal(names.length, 115)
+  for (const name of ['browser.open', 'bilibili.ranking', 'bilibili.search', 'bilibili.video', 'reddit.search'])
+    assert(names.includes(name))
+  assert(!names.includes('reddit.reply'))
   return query => call('mcpServer/tool/call', {
     threadId: thread.id, server: 'ego', tool: 'bilibili.search', arguments: { query },
   })

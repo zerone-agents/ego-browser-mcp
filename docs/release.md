@@ -16,7 +16,7 @@ npm publish ./release/zerone-agents-ego-browser-mcp-0.3.1.tgz --dry-run --ignore
 
 `pack:release` 在临时目录重新编译，防止旧 dist 文件混入。它以 Git 反向校验补丁，打包修正后的内置 Adapter、清单、上游许可证和变更说明。运行时以及 SDK 来自固定版本的 npm 依赖。终端用户不需要安装 pnpm 或手动打补丁。ego-lite 单独安装。
 
-`test:package` 需要访问 npm 依赖源。它在临时目录安装 tgz，禁用安装脚本，验证命令入口、版本、独立 Skill 与包内文件一致、默认授权、显式授权、参数校验和上游风控处理。站点响应使用模拟数据。运行真实验收时可把 `EGO_TEST_ENTRY` 指向试装后的绝对路径 `node_modules/@zerone-agents/ego-browser-mcp/dist/main.js`，再运行 `pnpm test:e2e tests/e2e/live.test.ts`。
+`test:package` 需要访问 npm 依赖源。它在临时目录安装 tgz，禁用安装脚本，验证命令入口、版本、独立 Skill 与包内文件一致、默认工具列表、只读命令范围、参数校验和上游风控处理。站点响应使用模拟数据。运行真实验收时可把 `EGO_TEST_ENTRY` 指向试装后的绝对路径 `node_modules/@zerone-agents/ego-browser-mcp/dist/main.js`，再运行 `pnpm test:e2e tests/e2e/live.test.ts`。
 
 GitHub Actions 中手动运行 [Release](../.github/workflows/release.yml) 会执行两版 Node 检查和 npm 预演，生成可下载的 `release` artifact，跳过两个发布作业。预演不会验证 npm 写权限。
 

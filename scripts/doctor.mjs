@@ -10,7 +10,7 @@ try {
   if (process.argv.includes('--verbose')) {
     for (const [name, reasons] of excluded) console.log(name, reasons.join(', '))
   }
-  console.log('Candidates before grants:', [...catalog.keys()].join(', '))
+  console.log('Available read commands:', [...catalog.keys()].join(', '))
   console.log('BrowserMCP 0.0.44 Adapters OK')
 } catch {
   console.error('incompatible_runtime: adapters unavailable. Run pnpm install --frozen-lockfile and pnpm build.')

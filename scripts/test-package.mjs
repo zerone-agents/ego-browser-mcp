@@ -39,18 +39,19 @@ try {
   })
   assert.equal(result.error?.code, 'verification')
   assert.equal(requests, 1)
-  const grants = ['discord.channels', 'twitter.search', 'bilibili.video']
-  for (const granted of [[], grants]) {
+  {
     const client = new Client({ name: 'package-test', version })
     try {
       await client.connect(new StdioClientTransport({
-        command: bin, cwd, env: { PATH: process.env.PATH, EGO_GRANTS: '', EGO_ADAPTER_GRANTS: granted.join(',') },
+        command: bin, cwd, env: { PATH: process.env.PATH },
       }))
       assert.equal(client.getServerVersion().version, version)
       assert.ok(client.getInstructions())
       const { tools } = await client.listTools()
-      assert.deepEqual(tools.map(t => t.name).sort(), [...granted].sort())
-      if (!granted.length) continue
+      assert.equal(tools.filter(t => t.name.startsWith('browser.')).length, 12)
+      assert.equal(tools.filter(t => t.annotations?.readOnlyHint).length, 103)
+      assert.equal(tools.length, 115)
+      assert(!tools.some(t => t.name === 'reddit.reply'))
       const schema = name => tools.find(tool => tool.name === name).inputSchema
       assert(schema('discord.channels').required.includes('guild'))
       assert(!('cursor' in schema('twitter.search').properties))

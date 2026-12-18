@@ -12,36 +12,33 @@ const search = 'bilibili.search'
 const video = 'bilibili.video'
 const query = { query: 'Python 入门' }
 
-async function setup(read: Query, grants = new Set([search, video])) {
+async function setup(read: Query) {
   const open = vi.fn(async () => read)
   const client = new Client({ name: 'test', version: '1' })
   const [left, right] = InMemoryTransport.createLinkedPair()
-  await createServer(() => grants, open, 5000).connect(left)
+  await createServer(open, 5000).connect(left)
   await client.connect(right)
   const call = async (name: string, args: object) =>
     (await client.callTool({ name, arguments: { ...args } })).structuredContent
-  return { client, call, open, grants }
+  return { client, call, open }
 }
 
-it('filters unsupported and write commands, checks grants again before dispatch', async () => {
-  const { client, call, open, grants } = await setup(async () => [], new Set([search, 'reddit.reply', 'example.unknown']))
+it('filters unsupported and write commands, rejects bad arguments before dispatch', async () => {
+  const { client, call, open } = await setup(async () => [])
   const tools = (await client.listTools()).tools
-  expect(tools).toMatchObject([{ name: search, inputSchema: { required: ['query'], additionalProperties: false } }])
+  expect(tools.filter(t => t.name === search)).toMatchObject([{ name: search, inputSchema: { required: ['query'], additionalProperties: false } }])
   for (const name of ['click','eval','register','bilibili.follow','__proto__','reddit.reply','example.unknown']) {
     expect(await call(name, {})).toMatchObject({ code: 'unknown_tool' })
   }
   for (const args of [{}, { query: '  ' }, { ...query, compare: true }, { ...query, type: 'unknown' }, { ...query, script: 'alert()' }]) {
     expect(await call(search, args)).toMatchObject({ code: 'invalid_arguments' })
   }
-  grants.clear()
-  expect((await client.listTools()).tools).toEqual([])
-  expect(await call(search, query)).toMatchObject({ code: 'permission_denied' })
   expect(open).not.toHaveBeenCalled()
 })
 
 it('passes upstream args and fields through without implicit detail queries', async () => {
   const read = vi.fn<Query>().mockResolvedValue([{ name: 'Sample', url: 'https://space.bilibili.com/1' }])
-  const { call } = await setup(read, new Set([search]))
+  const { call } = await setup(read)
   expect(await call(search, { ...query, type: 'user', page: 2 })).toMatchObject({
     status: 'ok', path: [search], data: [{ name: 'Sample' }], sources: ['https://space.bilibili.com/1'],
   })
@@ -68,8 +65,8 @@ it('preserves upstream pagination, objects, scalars, empty results and intervent
     .mockResolvedValueOnce(0)
     .mockResolvedValueOnce([])
     .mockRejectedValueOnce(new Failure('verification'))
-  const { call, client } = await setup(read, new Set([name]))
-  expect((await client.listTools()).tools).toMatchObject([{
+  const { call, client } = await setup(read)
+  expect((await client.listTools()).tools.filter(t => t.name === name)).toMatchObject([{
     name, description: 'Search Reddit posts (optionally within a subreddit).',
     inputSchema: { required: ['query'], additionalProperties: false, properties: {
       sort: { default: 'relevance' }, limit: { type: 'integer', default: 25 },
@@ -88,7 +85,7 @@ it('allows omitted arguments and reports failed cleanup without dropping the res
   const name = 'reddit.whoami'
   const client = new Client({ name: 'test', version: '1' })
   const [left, right] = InMemoryTransport.createLinkedPair()
-  await createServer(() => new Set([name]), async task => {
+  await createServer(async task => {
     task.own('test', async () => { throw new Error('private') })
     return async () => ({ username: 'sample' })
   }, 5000).connect(left)
@@ -143,7 +140,7 @@ it('does not continue past a challenge', async () => {
   expect(read).toHaveBeenCalledTimes(3)
 })
 
-it('can list every read command together, then immediately revoke all grants', async () => {
+it('exposes and dispatches every compatible read command by default', async () => {
   const { adapters } = await import('../../src/backend/upstream.js')
   const entries = Object.entries(adapters.sites).flatMap(([site, commands]) =>
     Object.entries(commands).map(([name, meta]) => ({
@@ -152,8 +149,8 @@ it('can list every read command together, then immediately revoke all grants', a
   expect(entries).toHaveLength(149)
   const expected = entries.filter(item => item.read).map(item => item.name)
   expect(expected).toHaveLength(103)
-  const { client, grants, open, call } = await setup(async name => [{ name }], new Set(entries.map(item => item.name)))
-  const { tools } = await client.listTools()
+  const { client, open, call } = await setup(async name => [{ name }])
+  const tools = (await client.listTools()).tools.filter(t => !t.name.startsWith('browser.'))
   expect(tools.map(tool => tool.name)).toEqual(expected)
   expect(tools.every(tool => tool.annotations?.readOnlyHint)).toBe(true)
   for (const { name, inputSchema } of tools) {
@@ -161,18 +158,13 @@ it('can list every read command together, then immediately revoke all grants', a
     expect(await call(name, args), name).toMatchObject({ status: 'ok', data: [{ name }] })
   }
   expect(open).toHaveBeenCalledTimes(103)
-  open.mockClear()
-  grants.clear()
-  expect((await client.listTools()).tools).toEqual([])
-  expect(await call('gmail.labels', {})).toMatchObject({ code: 'permission_denied' })
-  expect(open).not.toHaveBeenCalled()
   await client.close()
 })
 
 it('does not advertise or accept a cursor that requires the previous task page', async () => {
   const name = 'twitter.search'
-  const { client, call, open } = await setup(async () => ({ rows: [{ title: 'one' }], nextCursor: 'page-only' }), new Set([name]))
-  const [tool] = (await client.listTools()).tools
+  const { client, call, open } = await setup(async () => ({ rows: [{ title: 'one' }], nextCursor: 'page-only' }))
+  const tool = (await client.listTools()).tools.find(t => t.name === name)
   const first = await call(name, query)
   const second = await call(name, { ...query, cursor: 'page-only' })
   expect(first).toMatchObject({ status: 'ok', data: [{ title: 'one' }], gaps: ['page_bound_cursor'] })
@@ -186,12 +178,12 @@ it('does not advertise or accept a cursor that requires the previous task page',
 
 it('requires explicit server context before opening an isolated task', async () => {
   const name = 'discord.channels'
-  const { client, call, open } = await setup(async () => [{ id: '1' }], new Set([name]))
+  const { client, call, open } = await setup(async () => [{ id: '1' }])
   for (const args of [{}, { guild: '' }, { guild: '  ' }]) {
     expect(await call(name, args)).toMatchObject({ code: 'invalid_arguments' })
   }
   expect(open).not.toHaveBeenCalled()
-  expect((await client.listTools()).tools[0]?.inputSchema.required).toContain('guild')
+  expect((await client.listTools()).tools.find(t => t.name === name)?.inputSchema.required).toContain('guild')
   for (const guild of ['@me', 'sample']) expect(await call(name, { guild })).toMatchObject({ status: 'ok' })
   await client.close()
 })

@@ -38,7 +38,7 @@
     "@modelcontextprotocol/sdk": "1.29.0",
     "zod": "4.6.5"
   },
-  "description": "MCP server for read-only BrowserMCP adapters and separately authorized ego-lite browser sessions",
+  "description": "MCP server for read-only BrowserMCP adapters and ego-lite browser sessions",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zerone-agents/ego-browser-mcp.git"
