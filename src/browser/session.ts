@@ -85,6 +85,10 @@ export class BrowserSessions {
     if (this.busy) return reply('busy')
     const cmd = tool.parse(args)
     if (!cmd) return reply('invalid_arguments')
+    if (cmd.op === 'screenshot' && cmd.args.canvas && cmd.args.mode !== 'pixels')
+      return reply('invalid_arguments')
+    if (cmd.op === 'key' && new Set(cmd.args.keys).size !== cmd.args.keys.length)
+      return reply('invalid_arguments')
     if (cmd.op === 'open') {
       if (this.current) return reply('busy')
       const origin = new URL(cmd.args.url).origin
@@ -157,6 +161,34 @@ export class BrowserSessions {
       })
     }
     if (session.paused && cmd.op !== 'resume') return reply('paused')
+    if (
+      cmd.op === 'canvas' ||
+      cmd.op === 'key' ||
+      cmd.op === 'pointer' ||
+      (cmd.op === 'screenshot' && cmd.args.mode === 'pixels')
+    ) {
+      session.items = []
+      const result = await space.scene(access, cmd)
+      if ('blocked' in result) return handoff(result.blocked)
+      if ('error' in result) return reply(result.error, info())
+      if ('dispatched' in result) return reply(null, { ...info(), dispatched: true })
+      const { image, area } = result
+      if (cmd.op === 'canvas') return reply(null, { ...info(), ...result.info, pointerLockSupported: false })
+      const png = Buffer.from(image ?? '', 'base64')
+      if (png.length < 24 || !image?.startsWith('iVBORw0KGgo')) return reply('screenshot_unavailable', info())
+      return reply(
+        null,
+        {
+          ...info(),
+          ...result.info,
+          mode: 'pixels',
+          area,
+          pixelWidth: png.readUInt32BE(16),
+          pixelHeight: png.readUInt32BE(20),
+        },
+        image,
+      )
+    }
     switch (cmd.op) {
       case 'resume':
         if (!session.paused) return reply('not_paused')

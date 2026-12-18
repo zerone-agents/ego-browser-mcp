@@ -31,6 +31,8 @@
 
 没有站点 Adapter 时，直接使用 `browser.open` 打开 HTTPS 页面。例如用户已在 Ego Lite 登录观猹，可直接打开 `https://watcha.cn`。网站要求登录、验证码或拒绝访问时停止并交接。用户交还控制后，通用会话使用原连接和 `sessionId` 调用 `browser.resume`，站点查询则按需重新执行未完成的读取。参见[会话示例与接管流程](docs/browser.md)。
 
+当前源码新增[画布键鼠输入与真实截图](docs/browser.md#canvas-与-webgl)。使用 `browser.canvas` 列出或聚焦画布，`browser.key` 和 `browser.pointer` 发送限时按键和鼠标手势。`browser.screenshot` 默认脱敏，显式选择 `pixels` 才返回可能含隐私的真实图像。下方 0.4.0 安装包尚不含这些能力。
+
 ## 快速开始
 
 以下命令适用于 macOS 或 Linux。已有本地安装包或希望使用 npx，可在第 1 步后跳到[使用安装包](#使用安装包)。
@@ -79,7 +81,7 @@ codex mcp get ego
 请列出 ego 服务当前可用的 MCP 工具，不要调用它们。
 ```
 
-当前版本在协议层列出 103 个只读站点工具和 12 个浏览器工具。部分客户端按需加载工具，可能需要先用 FindTool 查找。若客户端找不到浏览器，检查 `EGO_BIN` 是否指向 `ego-browser` 的绝对路径。需要多步查询指导时可继续[安装 Skill](#可选-skill)。
+当前源码在协议层列出 103 个只读站点工具和 15 个浏览器工具。部分客户端按需加载工具，可能需要先用 FindTool 查找。若客户端找不到浏览器，检查 `EGO_BIN` 是否指向 `ego-browser` 的绝对路径。需要多步查询指导时可继续[安装 Skill](#可选-skill)。
 
 ## 使用安装包
 

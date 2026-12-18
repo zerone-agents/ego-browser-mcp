@@ -14,6 +14,7 @@ const items = [{ name: 'Repository', role: 'text', ref }]
 const target = { ref, impact: 'Configure publishing for demo' }
 async function setup(timeout = 3000, idleMs = 5000) {
   const state = { blocked: '', fail: false, cleanup: false, failResume: false }
+  const scene = vi.fn<() => unknown>()
   const run = vi.fn(async (script: string, _timeout?: number, signal?: AbortSignal): Promise<unknown> => {
     if (script.includes('page.waitForTimeout(1000)')) {
       return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
@@ -26,6 +27,7 @@ async function setup(timeout = 3000, idleMs = 5000) {
     if (script.includes(')).spaceId')) return 123
     if (script.includes('page.snapshot()')) return 'a'.repeat(64)
     if (script.includes('task.newPage')) return 'p2'
+    if (script.includes('ego-mcp-scene')) return scene()
     if (script.includes('Runtime.evaluate')) {
       if (state.blocked) return { blocked: state.blocked }
       if (script.includes('screenshot\\\"}')) return { items, image: 'YWJj' }
@@ -47,7 +49,7 @@ async function setup(timeout = 3000, idleMs = 5000) {
   }
   const start = async () => ({ sessionId: z.uuid().parse((await call('open', { url })).sessionId) })
   const done = () => run.mock.calls.filter(([s]) => s.includes('.finish(')).length
-  return { client, call, start, run, done, state }
+  return { client, call, start, run, done, state, scene }
 }
 
 it('lists browser tools by default and validates URLs before allocation', async () => {
@@ -290,4 +292,45 @@ it.each(['click', 'fill'])('does not dispatch %s after cancellation during the s
   await vi.waitFor(() => expect(a.done()).toBe(1))
   expect(a.run.mock.calls.some(([script]) => script.includes('Runtime.evaluate'))).toBe(false)
   await a.client.close()
+})
+
+it('requires explicit pixels and validates gestures before touching the page', async () => {
+  const { client, call, start, scene } = await setup()
+  const id = await start()
+  const canvas = randomUUID()
+  for (const [op, args] of [
+    ['key', { canvas, keys: ['w', 'w'] }],
+    ['key', { canvas, keys: ['w'], durationMs: 3001 }],
+    ['key', { canvas, keys: ['password'] }],
+    ['pointer', { gesture: { type: 'drag', x: 1, y: 2 } }],
+    ['screenshot', { canvas }],
+    ['screenshot', { mode: 'masked', canvas }],
+  ] as const)
+    expect(await call(op, { ...id, ...args })).toMatchObject({ code: 'invalid_arguments' })
+  expect(scene).not.toHaveBeenCalled()
+  const area = { x: 0, y: 0, width: 1, height: 1 }
+  const info = { viewport: area, devicePixelRatio: 1, canvases: [], pointerLocked: false }
+  scene
+    .mockReturnValueOnce({ info, area })
+    .mockReturnValueOnce({ dispatched: true })
+    .mockReturnValueOnce({ error: 'pointer_lock_unsupported' })
+    .mockReturnValueOnce({ info, area })
+    .mockReturnValueOnce({
+      info,
+      area,
+      image: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+    })
+    .mockReturnValueOnce({ blocked: 'login' })
+  expect(await call('canvas', id)).toMatchObject(info)
+  expect(await call('key', { ...id, canvas, keys: ['w'] })).toMatchObject({ dispatched: true })
+  expect(await call('pointer', { ...id, gesture: { type: 'move', x: 5, y: 5, dx: 1, dy: 0 } })).toMatchObject(
+    { code: 'pointer_lock_unsupported' },
+  )
+  const pixels = { ...id, mode: 'pixels' }
+  expect(await call('screenshot', pixels)).toMatchObject({ code: 'screenshot_unavailable' })
+  expect(await call('screenshot', pixels)).toMatchObject({ pixelWidth: 1, pixelHeight: 1, mode: 'pixels' })
+  expect(await call('screenshot', pixels)).toMatchObject({ status: 'handoff', code: 'login' })
+  expect(await call('canvas', id)).toMatchObject({ code: 'paused' })
+  await call('end', id)
+  await client.close()
 })

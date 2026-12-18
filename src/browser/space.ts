@@ -1,3 +1,5 @@
+import { sceneResult, sceneScript } from './scene.js'
+import type { SceneCommand } from './scene.js'
 import { z } from 'zod'
 import { TaskSpaceHandle } from '../backend/task-space.js'
 import { ego, sdkSession } from '../backend/ego.js'
@@ -53,7 +55,10 @@ export class Space {
   }
 
   async navigate(call: BrowserCall, url: string) {
-    await this.command(call, 'await page.goto(' + JSON.stringify(url) + ');emit(true)')
+    await this.command(
+      call,
+      'await page.goto(' + JSON.stringify(url) + ',{timeout:' + call.check() + '});emit(true)',
+    )
   }
 
   async wait(call: BrowserCall, ms: number) {
@@ -98,6 +103,26 @@ export class Space {
       emit(result.value)`,
       ),
     )
+  }
+
+  async scene(call: BrowserCall, cmd: SceneCommand) {
+    try {
+      return sceneResult.parse(await this.command(call, sceneScript(cmd)))
+    } catch (error) {
+      // Cancellation/deadline can kill the SDK cell before its finally block.
+      // Retry releases on the same managed page before closing the space.
+      if (cmd.op === 'key' || (cmd.op === 'pointer' && cmd.args.gesture.type !== 'move')) {
+        const release =
+          cmd.op === 'key'
+            ? [...cmd.args.keys]
+                .reverse()
+                .map((key) => 'await page.keyboard.up(' + JSON.stringify(key) + ').catch(()=>{});')
+                .join('')
+            : 'await page.mouse.up();'
+        await this.run(this.handle.prefix(this.active) + release + 'emit(true)', 2000).catch(() => {})
+      }
+      throw error
+    }
   }
 
   async handoff(call: BrowserCall) {
