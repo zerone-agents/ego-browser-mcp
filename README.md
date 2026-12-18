@@ -8,7 +8,7 @@
 
 ## 从 0.3.1 升级
 
-**当前源码默认提供全部兼容的内置只读命令和通用浏览器工具。** 已发布的 0.3.1 仍使用旧机制。使用新版时，移除 `EGO_GRANTS`、`EGO_ADAPTER_GRANTS`、`EGO_BROWSER_ORIGINS` 和 `EGO_BROWSER_ORIGINS_FILE`。新版忽略这些变量，也不会读取权限文件。更新后重启服务、刷新工具列表并同步 Skill。
+**从 0.4.0 起，默认提供全部兼容的内置只读命令和通用浏览器工具。** 从 0.3.1 升级时，移除 `EGO_GRANTS`、`EGO_ADAPTER_GRANTS`、`EGO_BROWSER_ORIGINS` 和 `EGO_BROWSER_ORIGINS_FILE`。新版忽略这些变量，也不会读取权限文件。更新后重启服务、刷新工具列表并同步 Skill。
 
 升级前请检查客户端的工具策略。站点查询可能读到已登录账号的邮件、私信和历史记录。客户端一旦派发点击或填写，操作可能立即提交表单或更改账号数据，服务不再弹出第二次确认。需要限权时请在客户端设置。
 
@@ -21,7 +21,7 @@
 项目地址 https://github.com/zerone-agents/ego-browser-mcp
 
 1. 阅读项目 README，检查已有配置、Node.js 和 ego-lite。保留客户端权限策略和其他服务，不覆盖同名配置。若无法确定目标客户端，请先问我。
-2. 选择包含新版工具发现逻辑的官方 npm 包 @zerone-agents/ego-browser-mcp，固定具体版本。如果新版尚未发布，使用本地项目或从上述仓库获取源码，按 README 用 pnpm 构建并运行 doctor。
+2. 使用官方 npm 包 @zerone-agents/ego-browser-mcp@0.4.0。选择源码安装时，使用 v0.4.0 标签，按 README 用 pnpm 构建并运行 doctor。
 3. 在客户端注册名为 ego 的 stdio 服务。使用稳定的绝对路径，确保客户端能找到 ego-browser。将配套的 ego-browser-mcp Skill 放入客户端的 skills 目录。
 4. 保留客户端的工具确认流程，不需要配置命令或网站授权。不要导入浏览器资料、读取私人内容或索取登录凭据。
 5. 验证 MCP 初始化和工具列表，检查 browser.open 和兼容的只读查询工具是否可发现。最后告诉我安装版本、配置和 Skill 路径、验证结果，以及是否需要重启客户端。无法完成的步骤请说明原因。
@@ -83,12 +83,12 @@ codex mcp get ego
 
 ## 使用安装包
 
-下方的 `<version>` 需替换为包含本次变更的实际版本。发布前请从本分支构建并使用源码入口。
+以下示例使用 [0.4.0 版本](https://github.com/zerone-agents/ego-browser-mcp/releases/tag/v0.4.0)。
 
 **本地 tgz**　从 [GitHub Releases](https://github.com/zerone-agents/ego-browser-mcp/releases) 下载所需版本，或在源码目录执行 `pnpm pack:release` 生成安装包。在准备长期保留的安装目录中执行以下命令，将示例路径替换为实际文件路径。
 
 ```sh
-npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-<version>.tgz"
+npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-0.4.0.tgz"
 ./node_modules/.bin/ego-browser-mcp --version
 ./node_modules/.bin/ego-browser-mcp --skill-path
 ```
@@ -102,7 +102,7 @@ npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-<version>.tgz"
   "mcpServers": {
     "ego": {
       "command": "npx",
-      "args": ["-y", "@zerone-agents/ego-browser-mcp@<version>"]
+      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.4.0"]
     }
   }
 }
@@ -124,7 +124,7 @@ if [ -f "$skill_src/SKILL.md" ] && [ ! -e "$skills_dir/ego-browser-mcp" ]; then
 fi
 ```
 
-使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-<version>.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改客户端权限。
+使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.4.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改客户端权限。
 
 ## Adapter 发现和复用
 
