@@ -8,7 +8,8 @@ export const readNames = Object.entries(manifest.sites).flatMap(([site, commands
 ).sort()
 
 export const browserNames = [
-  'browser.click', 'browser.end', 'browser.fill', 'browser.handoff', 'browser.navigate', 'browser.open',
+  'browser.canvas', 'browser.click', 'browser.end', 'browser.fill', 'browser.handoff',
+  'browser.key', 'browser.navigate', 'browser.open', 'browser.pointer',
   'browser.resume', 'browser.screenshot', 'browser.scroll', 'browser.snapshot', 'browser.tabs', 'browser.wait',
 ]
 export const toolNames = [...readNames, ...browserNames].sort()

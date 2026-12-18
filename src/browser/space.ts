@@ -1,3 +1,5 @@
+import { sceneResult, sceneScript } from './scene.js'
+import type { SceneCommand } from './scene.js'
 import { z } from 'zod'
 import { TaskSpaceHandle } from '../backend/task-space.js'
 import { ego, sdkSession } from '../backend/ego.js'
@@ -6,6 +8,8 @@ import type { PageRequest } from './page.js'
 
 export interface BrowserCall {
   signal: AbortSignal
+  dispatched?: true
+  inputRelease?: 'failed' | 'recovered'
   /** Check cancellation, then return the remaining time. */
   check(): number
 }
@@ -53,7 +57,10 @@ export class Space {
   }
 
   async navigate(call: BrowserCall, url: string) {
-    await this.command(call, 'await page.goto(' + JSON.stringify(url) + ');emit(true)')
+    await this.command(
+      call,
+      'await page.goto(' + JSON.stringify(url) + ',{timeout:' + call.check() + '});emit(true)',
+    )
   }
 
   async wait(call: BrowserCall, ms: number) {
@@ -98,6 +105,36 @@ export class Space {
       emit(result.value)`,
       ),
     )
+  }
+
+  async scene(call: BrowserCall, cmd: SceneCommand) {
+    const script = this.handle.prefix(this.active) + sceneScript(cmd)
+    const timeout = call.check()
+    let receipt: unknown
+    try {
+      receipt = await this.run(script, timeout, call.signal)
+    } catch (error) {
+      // Cancellation/deadline can kill the SDK cell before its finally block.
+      // Retry releases on the same managed page before closing the space.
+      if (cmd.op === 'key' || (cmd.op === 'pointer' && cmd.args.gesture.type !== 'move')) {
+        const release =
+          cmd.op === 'key'
+            ? [...cmd.args.keys]
+                .reverse()
+                .map((key) => 'await page.keyboard.up(' + JSON.stringify(key) + ').catch(()=>{released=false});')
+                .join('')
+            : 'await page.mouse.up();'
+        const recovered = await this.run(
+          this.handle.prefix(this.active) + 'let released=true;' + release + 'emit(released)', 2000,
+        ).catch(() => false)
+        call.inputRelease = recovered === true ? 'recovered' : 'failed'
+      }
+      throw error
+    }
+    const result = sceneResult.parse(receipt)
+    if (result.dispatched) call.dispatched = true
+    if (result.inputRelease) call.inputRelease = result.inputRelease
+    return result
   }
 
   async handoff(call: BrowserCall) {
