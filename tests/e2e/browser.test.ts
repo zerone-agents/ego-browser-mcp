@@ -42,7 +42,14 @@ it('reviews an isolated npm publishing form across browser calls with an inert s
     if (!interactive && script.includes('task.waitForControl(')) {
       expect(manual).toBe(true)
       manual = false
-      return true
+      // Finish simulated user edits before the resumed SDK snapshot. Changing
+      // the page between that snapshot and DOM inspection can invalidate refs.
+      if (!nextHeading) return true
+      script = script.replace(
+        'await task.waitForControl({timeout:2000})',
+        `await page.evaluate(text => { document.querySelector("h2").innerText = text }, ${JSON.stringify(nextHeading)})`,
+      )
+      nextHeading = undefined
     }
     expect(manual).toBe(false)
     if (script.includes('await page.goto(')) {
@@ -207,6 +214,11 @@ it('reviews an isolated npm publishing form across browser calls with an inert s
     await call('end')
     expect(closed).toBe(true)
   } finally {
+    // Await session cleanup before stopping the injected SDK runtime on failure.
+    if (!closed && sessionId && !interactive) {
+      if (manual) await client.callTool({ name: 'browser.resume', arguments: { sessionId } })
+      await client.callTool({ name: 'browser.end', arguments: { sessionId } })
+    }
     await client.close()
     await runtime.stop()
   }
