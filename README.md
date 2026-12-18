@@ -17,14 +17,14 @@
 点击下方代码块右上角的复制按钮，整段发给能操作本机的 Agent。想自己安装，直接看[快速开始](#快速开始)。
 
 ```text
-请帮我在当前 MCP 客户端安装并验证 ego-browser-mcp，客户端支持 Skill 时也安装同版本的配套 Skill。
-项目地址 https://github.com/zerone-agents/ego-browser-mcp
+请帮我在当前客户端安装并验证 ego-browser-mcp 和配套 Skill。
 
-1. 阅读项目 README，检查已有配置、Node.js 和 ego-lite。保留客户端权限策略和其他服务，不覆盖同名配置。若无法确定目标客户端，请先问我。
-2. 用 npm 安装官方包 @zerone-agents/ego-browser-mcp。
-3. 确保客户端能找到 ego-browser。将配套的 ego-browser-mcp Skill 放入客户端的 skills 目录。
-4. 保留客户端的工具确认流程，不需要配置命令或网站授权。不要导入浏览器资料、读取私人内容或索取登录凭据。
-5. 验证 MCP 初始化和工具列表，检查 browser.open 和兼容的只读查询工具是否可发现。最后告诉我安装版本、配置和 Skill 路径、验证结果，以及是否需要重启客户端。无法完成的步骤请说明原因。
+1. 确认 Node.js 版本不低于 22.13，已安装 Ego Lite，且客户端能找到 ego-browser。
+2. 用 npm 安装官方包 @zerone-agents/ego-browser-mcp，并在当前客户端配置好 MCP。
+3. 如果客户端支持 Skill，用 ego-browser-mcp --skill-path 找到包内配套的 ego-browser-mcp Skill，安装到客户端的 skills 目录。
+4. 验证 MCP 能成功初始化，工具列表中包含 browser.open 和只读站点查询工具，并确认客户端能识别已安装的 Skill。告诉我安装版本、验证结果和是否需要重启客户端。
+
+备注：项目地址 https://github.com/zerone-agents/ego-browser-mcp
 ```
 
 ## 通用浏览器操作
