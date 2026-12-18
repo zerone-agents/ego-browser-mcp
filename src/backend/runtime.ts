@@ -42,6 +42,7 @@ export async function browserRuntime(task: Task, page: BrowserPage): Promise<Que
     if (!reply.ok) {
       const { code, message } = reply.error
       if (code === 'verification' || code === 'permission_denied') throw new Failure(code)
+      if (code === 'invalid_response') throw new Failure('invalid_response')
       if (code === 'empty_result') throw new Failure('no_results')
       if (code === 'invalid_args') throw new Failure('invalid_arguments')
       if (/captcha|verification|验证|风控/i.test(message)) throw new Failure('verification')

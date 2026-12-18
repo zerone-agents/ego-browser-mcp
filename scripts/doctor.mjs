@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process'
 console.log('Node', process.version)
 try {
   const { adapters } = await import('../dist/backend/upstream.js')
-  const sites = Object.values(adapters.sites)
+  const sites = Object.keys(adapters.sites).filter(site => !adapters.pluginSites.has(site)).map(site => adapters.sites[site])
+  if (adapters.pluginDir) console.log('External sites:', [...adapters.pluginSites].join(', ') || '(none)')
   const { catalog, excluded } = await import('../dist/adapters/catalog.js')
   console.log('Built-in sites:', sites.length, 'commands:', sites.reduce((sum, site) => sum + Object.keys(site).length, 0))
   console.log('Read candidates:', catalog.size, 'unsupported:', excluded.size)
