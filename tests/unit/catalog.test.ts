@@ -22,7 +22,7 @@ it('discovers a new site using only the upstream metadata and browser capabiliti
 
 it('tracks requirements in imported helpers without assuming all exports are used', () => {
   expect([...excluded]).toEqual([])
-  expect(catalog.size).toBe(103)
+  expect(catalog.size).toBe(109)
   expect(catalog.has('discord.channels')).toBe(true)
   expect(catalog.has('linkedin.company')).toBe(true)
   expect(catalog.has('reddit.read')).toBe(true)
@@ -49,7 +49,13 @@ it('fails closed on missing files and malformed modules', () => {
 
 it('resolves every candidate against its actual read-only descriptor and rejects writes', async () => {
   const { adapters } = await import('../../src/backend/upstream.js')
-  for (const { site, command, domain } of catalog.values()) {
+  for (const { site, command, domain, local } of catalog.values()) {
+    if (site === 'watcha') {
+      expect(domain).toBe('watcha.cn')
+      expect(local).toBeTypeOf('function')
+      continue
+    }
+    expect(local).toBeUndefined()
     const resolved = await adapters.resolve(site, command, domain)
     expect(resolved.run).toBeTypeOf('function')
     expect(resolved.access).toBe('read')

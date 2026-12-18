@@ -360,11 +360,11 @@ it('attempts both task and SDK cleanup on native startup failure', async () => {
 })
 
 
-it('enters all 103 real read adapters and stops at the first blocked navigation', async () => {
+it('enters all 109 real read adapters and stops at the first blocked navigation', async () => {
   const samples: Record<string, string> = {
     username: 'sample', name: 'sample', thread_or_recipient: '2-test', until: '2026-01-01T00:00:00Z',
   }
-  expect(catalog.size).toBe(103)
+  expect(catalog.size).toBe(109)
   for (const [name, tool] of catalog) {
     const schema = z.toJSONSchema(tool.schema, { io: 'input' })
     const args = Object.fromEntries((schema.required ?? []).map(key => [key, samples[key] ?? '123456789012345678']))

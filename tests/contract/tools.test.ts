@@ -1,3 +1,4 @@
+import { watchaNames } from '../fixtures/expected-tools.mjs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { expect, it, vi } from 'vitest'
@@ -151,13 +152,13 @@ it('exposes and dispatches every compatible read command by default', async () =
   expect(expected).toHaveLength(103)
   const { client, open, call } = await setup(async name => [{ name }])
   const tools = (await client.listTools()).tools.filter(t => !t.name.startsWith('browser.'))
-  expect(tools.map(tool => tool.name)).toEqual(expected)
+  expect(tools.map(tool => tool.name)).toEqual([...expected, ...watchaNames])
   expect(tools.every(tool => tool.annotations?.readOnlyHint)).toBe(true)
   for (const { name, inputSchema } of tools) {
     const args = Object.fromEntries((inputSchema.required ?? []).map(key => [key, 'sample']))
     expect(await call(name, args), name).toMatchObject({ status: 'ok', data: [{ name }] })
   }
-  expect(open).toHaveBeenCalledTimes(103)
+  expect(open).toHaveBeenCalledTimes(103 + watchaNames.length)
   await client.close()
 })
 

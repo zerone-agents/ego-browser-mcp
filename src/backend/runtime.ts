@@ -29,8 +29,9 @@ export async function browserRuntime(task: Task, page: BrowserPage): Promise<Que
         throw error
       }
     }
-    const cmd = await adapters.resolve(site, command, tool.domain)
     const tab = bridge(tool, page, perform, task)
+    if (tool.local) return tool.local(tab, args)
+    const cmd = await adapters.resolve(site, command, tool.domain)
     const raw = await adapters.execute({
       browserAvailable: () => true,
       getAdapterPage: () => page,

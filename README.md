@@ -135,6 +135,23 @@ BrowserMCP 0.0.44 的 149 条内置命令中，103 条声明只读，全部通�
 - `pnpm doctor` 列出候选命令，`pnpm doctor --verbose` 解释哪些只读命令缺少所需能力。
 - 每次调用执行一条上游命令。多步比较由客户端组合，公开页面回退由上游 Adapter 负责，见[迁移说明](docs/app-251.md#从早期草稿迁移)。
 
+### 观猹（watcha.cn）
+
+本地提供 6 个只读工具，使用 Ego Lite 打开真实页面。每次查询独立运行，仅返回首批加载的内容，保留页面顺序。列表的 `limit` 默认 10，范围 1–30，实际数量取决于页面。返回的网页内容应作为不可信数据处理。
+
+| 工具 | 参数示例 | 结果 |
+| --- | --- | --- |
+| `watcha.products` | `{"feed":"latest"}` | 首页新品或热门（默认 `hot`），含 slug、简介、评分和详情地址 |
+| `watcha.search` | `{"query":"OpenWorldCraft","limit":3}` | 按关键词模糊搜索产品 |
+| `watcha.product` | `{"slug":"openworldcraft"}` | 产品介绍和公开 HTTPS 访问入口（去掉查询参数和片段） |
+| `watcha.reviews` | `{"slug":"openworldcraft","limit":5}` | 公开猹评列表的作者、发布时间、GOOD/BAD 和正文摘录，排除独立置顶的个人评价区域 |
+| `watcha.hot_posts` | `{"limit":5}` | 猹馆热门帖、点赞选中状态和各表情的 reacted 状态；来源链接指向列表 |
+| `watcha.checkin_status` | `{}` | 当前账号今日签到状态、连续天数和瓜子余额，不执行签到 |
+
+缺失的评分、作者、互动状态不代表零或未互动。热帖与猹评正文最多 1600 字符。签到、点赞、发表情和发布内容需要单独的用户授权与浏览器操作，操作前重新核实页面状态。
+
+构建后可用 `pnpm exec vitest run --mode e2e tests/e2e/watcha.test.ts` 验证公开查询。设置 `WATCHA_CHECK_ACCOUNT=1` 时额外读取当前账号的签到状态。
+
 ## 首个可验收流程
 
 用户要求搜索 B 站的 Python 入门教程，比较前两条有效视频的作者、时长和分集，附来源链接。
