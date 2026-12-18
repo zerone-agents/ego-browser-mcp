@@ -1,23 +1,5 @@
-import { readFileSync } from 'node:fs'
 import { sensitive } from './page.js'
 import { z } from 'zod'
-
-export function origins(env: NodeJS.ProcessEnv) {
-  try {
-    const raw = env.EGO_BROWSER_ORIGINS_FILE
-      ? readFileSync(env.EGO_BROWSER_ORIGINS_FILE, 'utf8')
-      : (env.EGO_BROWSER_ORIGINS ?? '')
-    return new Set(
-      raw
-        .split(/[\s,]+/)
-        .filter(
-          (value) => value.startsWith('https://') && !value.includes('*') && new URL(value).origin === value,
-        ),
-    )
-  } catch {
-    return new Set<string>()
-  }
-}
 
 const session = { sessionId: z.uuid() }
 const url = z
@@ -36,7 +18,8 @@ const target = {
     .min(1)
     .max(200)
     .regex(/^[^\p{C}]+$/u)
-    .refine(publicText),
+    .refine(publicText)
+    .optional(),
 }
 function tool<K extends string, S extends z.ZodRawShape>(op: K, description: string, shape: S) {
   const schema = z.strictObject(shape)
@@ -51,7 +34,7 @@ function tool<K extends string, S extends z.ZodRawShape>(op: K, description: str
   }
 }
 export const tools = [
-  tool('open', 'Start one isolated session at a granted HTTPS origin. No credentials, query or fragment.', {
+  tool('open', 'Start one isolated session on an HTTPS page. No credentials, query or fragment.', {
     url,
     title: z.string().trim().min(1).max(28)
       .regex(/^[\p{L}\p{M}\p{N} _()（）-]+$/u)
@@ -59,14 +42,14 @@ export const tools = [
       .describe('Short public task name in the user’s language. Omit private details, URLs and credentials.')
       .optional(),
   }),
-  tool('navigate', 'Visit another URL on this origin.', { ...session, url }),
+  tool('navigate', 'Visit an HTTPS page, including another site. No credentials, query or fragment.', { ...session, url }),
   tool('snapshot', 'List visible semantic controls and refresh one-use references.', session),
   tool('screenshot', 'Return a masked PNG of control positions and refresh references.', session),
-  tool('click', 'Request user approval to activate a referenced control. Explain the object and effect.', {
+  tool('click', 'Activate a referenced control. Check the target and effect first.', {
     ...session,
     ...target,
   }),
-  tool('fill', 'Request approval to fill a non-secret text field. Never send credentials.', {
+  tool('fill', 'Fill a non-secret text field. Never send credentials.', {
     ...session,
     ...target,
     value: z
@@ -87,7 +70,7 @@ export const tools = [
     url: url.optional(),
   }),
   tool('handoff', 'Pause automation for manual work in the browser.', session),
-  tool('resume', 'Ask the user to return control after manual work.', session),
+  tool('resume', 'Resume only after the user returns control in Ego Lite.', session),
   tool('end', 'Finish this session and release its managed pages.', session),
 ]
 export type Command = NonNullable<ReturnType<(typeof tools)[number]['parse']>>

@@ -1,6 +1,5 @@
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { z } from 'zod'
+import { toolNames } from '../fixtures/expected-tools.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -11,9 +10,9 @@ beforeAll(() => {
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.build.json'])
 }, 30000)
 
-function launch(entry = 'tests/fixtures/offline.mjs', grants = 'bilibili.video', extended = '', file = '') {
+function launch(entry = 'tests/fixtures/offline.mjs', env: NodeJS.ProcessEnv = {}) {
   const child = spawn(process.execPath, [entry], { env: {
-    ...process.env, EGO_BROWSER_ORIGINS:'', EGO_BROWSER_ORIGINS_FILE:file, EGO_BIN: '/missing/ego-browser', EGO_GRANTS: grants, EGO_ADAPTER_GRANTS: extended,
+    PATH: process.env.PATH, EGO_BIN: '/missing/ego-browser', ...env,
   } })
   const closed = once(child, 'close')
   const stdout = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
@@ -53,6 +52,8 @@ it('keeps stdout clean and cancels only the selected request, including on EOF',
   const { child, closed, send, receive, initialize, search, diagnostic } = launch()
   try {
     await initialize()
+    send('tools/call', { name: 'browser.open', arguments: { url: 'https://example.org' } }, 19)
+    expect(await receive(19)).toMatchObject({ result: { structuredContent: { code: 'browser_unavailable' } } })
     send('tools/call', { name: 'reddit.search', arguments: { query: 'test' } }, 20)
     expect(await receive(20)).toMatchObject({ result: { structuredContent: {
       status: 'ok', path: ['reddit.search'], nextCursor: 't3_example',
@@ -80,7 +81,7 @@ it('restarts the actual executable after abnormal exit and diagnoses an unavaila
   expect(await first.closed).toEqual([null, 'SIGKILL'])
   const app = launch('dist/main.js')
   try {
-    expect(await app.initialize()).toMatchObject({ result: { tools: [{ name: 'bilibili.video' }] } })
+    expect(await app.initialize()).toMatchObject({ result: { tools: expect.arrayContaining([expect.objectContaining({ name: 'bilibili.video' })]) } })
     app.send('tools/call', { name: 'bilibili.video', arguments: { bvid: 'BV1Jgf6YvE8e' } }, 3)
     expect(await app.receive(3)).toMatchObject({ result: { structuredContent: { code: 'browser_unavailable' } } })
     app.child.stdin.end()
@@ -88,20 +89,27 @@ it('restarts the actual executable after abnormal exit and diagnoses an unavaila
   } finally { app.child.kill() }
 })
 
-it('does not activate previously ignored grants without explicit migration', async () => {
-  for (const extended of ['', 'reddit.saved']) {
-    const app = launch('dist/main.js', 'bilibili.video,bilibili.history,reddit.saved', extended)
-    try {
-      const tools = [{ name: 'bilibili.video' }, ...(extended ? [{ name: 'reddit.saved' }] : [])]
-      expect(await app.initialize()).toMatchObject({ result: { tools } })
-      app.send('tools/call', { name: 'bilibili.history', arguments: {} }, 3)
-      expect(await app.receive(3)).toMatchObject({ result: { structuredContent: { code: 'permission_denied' } } })
-    } finally { app.child.stdin.end(); await app.closed }
-  }
+it.each([{}, {
+  EGO_GRANTS: 'bilibili.search', EGO_ADAPTER_GRANTS: 'reddit.reply',
+  EGO_BROWSER_ORIGINS: 'https://old.example', EGO_BROWSER_ORIGINS_FILE: '/missing/origins',
+}])('exposes the complete catalog and browser without consulting legacy settings', async env => {
+  const app = launch('dist/main.js', env)
+  try {
+    const response = await app.initialize()
+    const { result } = z.object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) }).parse(response)
+    expect(result.tools.map(t => t.name).sort()).toEqual(toolNames)
+    for (const [id, name, args] of [
+      [3, 'browser.open', { url: 'https://example.org' }],
+      [4, 'reddit.search', { query: 'test' }],
+    ] as const) {
+      app.send('tools/call', { name, arguments: args }, id)
+      expect(await app.receive(id)).toMatchObject({ result: { structuredContent: { code: 'browser_unavailable' } } })
+    }
+  } finally { app.child.stdin.end(); await app.closed }
 })
 
 it('rejects page-dependent arguments over stdio before contacting ego-lite', async () => {
-  const app = launch('dist/main.js', '', 'discord.channels,twitter.search')
+  const app = launch('dist/main.js')
   try {
     await app.initialize()
     for (const [id, name, args] of [
@@ -114,26 +122,4 @@ it('rejects page-dependent arguments over stdio before contacting ego-lite', asy
       expect(reply).not.toHaveProperty('result.structuredContent.handoffSpaceId')
     }
   } finally { app.child.stdin.end(); await app.closed }
-})
-
-it('reloads browser origins for both discovery and dispatch in a running stdio process', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ego-mcp-grants-'))
-  const file = join(dir, 'origins')
-  const url = 'https://www.npmjs.com'
-  writeFileSync(file, url)
-  const app = launch('dist/main.js', '', 'browser.open', file)
-  try {
-    expect(await app.initialize()).toMatchObject({ result: {
-      tools: expect.arrayContaining([expect.objectContaining({ name: 'browser.open' })]),
-    } })
-    writeFileSync(file, '')
-    app.send('tools/call', { name: 'browser.open', arguments: { url } }, 3)
-    expect(await app.receive(3)).toMatchObject({ result: { structuredContent: { code: 'permission_denied' } } })
-    app.send('tools/list', {}, 4)
-    expect(await app.receive(4)).toMatchObject({ result: { tools: [] } })
-  } finally {
-    app.child.stdin.end()
-    await app.closed
-    rmSync(dir, { recursive: true })
-  }
 })

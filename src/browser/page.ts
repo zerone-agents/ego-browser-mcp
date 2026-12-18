@@ -5,7 +5,6 @@
 export const sensitive =
   /password|passwd|one.time|secret|token|api.?key|authorization|bearer|cookie|credential|private.?key|otp\b|credit.?card|cc-(number|csc|exp)|security.?code|auth.?code|passcode|pin\b|验证码|密[钥码]|令牌|口令|[\w+-]{24,}|\d{6}/i
 export type PageRequest = {
-  origin: string
   action: 'guard' | 'inspect' | 'screenshot' | 'scroll' | 'click' | 'fill'
   delta?: number
   ref?: string
@@ -24,8 +23,9 @@ export function inspectPage(
   error?: string
   blocked?: string
 } {
-  const { origin, action, ref } = request
-  if (location.origin !== origin || location.protocol !== 'https:') return { blocked: 'origin' }
+  const { action, ref } = request
+  const { origin } = location
+  if (location.protocol !== 'https:') return { blocked: 'origin' }
   const visible = (node: HTMLElement) =>
     node.getClientRects().length && getComputedStyle(node).visibility === 'visible'
   // A heading can name a challenge. A setting or explanatory paragraph
@@ -208,8 +208,7 @@ export function inspectPage(
       !field &&
       role !== 'heading' &&
       (!link ||
-        (node.origin === origin &&
-          node.protocol === 'https:' &&
+        (node.protocol === 'https:' &&
           !node.username &&
           !node.password &&
           managed(node.getAttribute('target') ?? baseTarget) &&

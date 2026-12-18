@@ -1,3 +1,4 @@
+import { readNames, toolNames } from '../tests/fixtures/expected-tools.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, realpathSync, writeFileSync } from 'node:fs'
@@ -39,18 +40,17 @@ try {
   })
   assert.equal(result.error?.code, 'verification')
   assert.equal(requests, 1)
-  const grants = ['discord.channels', 'twitter.search', 'bilibili.video']
-  for (const granted of [[], grants]) {
+  {
     const client = new Client({ name: 'package-test', version })
     try {
       await client.connect(new StdioClientTransport({
-        command: bin, cwd, env: { PATH: process.env.PATH, EGO_GRANTS: '', EGO_ADAPTER_GRANTS: granted.join(',') },
+        command: bin, cwd, env: { PATH: process.env.PATH },
       }))
       assert.equal(client.getServerVersion().version, version)
       assert.ok(client.getInstructions())
       const { tools } = await client.listTools()
-      assert.deepEqual(tools.map(t => t.name).sort(), [...granted].sort())
-      if (!granted.length) continue
+      assert.deepEqual(tools.map(t => t.name).sort(), toolNames)
+      assert.deepEqual(tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name).sort(), readNames)
       const schema = name => tools.find(tool => tool.name === name).inputSchema
       assert(schema('discord.channels').required.includes('guild'))
       assert(!('cursor' in schema('twitter.search').properties))

@@ -1,10 +1,10 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createServer } from '../../dist/mcp/server.js'
 import { browserRuntime } from '../../dist/backend/runtime.js'
+import { Failure } from '../../dist/core/cancellation/deadline.js'
 import { sample } from './sample.mjs'
 
-const grants = new Set(['bilibili.search', 'bilibili.video', 'bilibili.ranking', 'reddit.search'])
-const server = createServer(() => grants, async task => {
+const server = createServer(async task => {
   task.own('fixture', async () => console.error('released', task.id))
   return browserRuntime(task, {
     goto: async url => url,
@@ -19,6 +19,12 @@ const server = createServer(() => grants, async task => {
       return sample(url)
     },
   })
-}, 30000)
+}, 30000, {
+  // Generic tools are always discoverable. Keep the fixture offline too.
+  create: () => ({
+    async start() { throw new Failure('browser_unavailable') },
+    async close() {},
+  }),
+})
 process.stdin.once('end', () => server.close())
 await server.connect(new StdioServerTransport())

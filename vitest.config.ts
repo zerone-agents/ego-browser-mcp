@@ -16,7 +16,6 @@ export default defineConfig(({ mode }) => ({
         statements: 90,
         functions: 90,
         branches: 85,
-        'src/core/permissions/**/*.ts': { lines: 100, branches: 100 },
         'src/core/tasks/**/*.ts': { lines: 100, branches: 95 },
         'src/core/cancellation/**/*.ts': { lines: 100, branches: 95 },
         'src/mcp/**/*.ts': { lines: 95, branches: 90 },

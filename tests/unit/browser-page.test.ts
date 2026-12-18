@@ -105,7 +105,7 @@ function fixture() {
     Object.assign(new PerformanceMark('page'), { responseStatus: settings.status }),
   ])
   const inspect = (data: Partial<PageRequest> = {}) =>
-    inspectPage({ origin, action: 'inspect', ...data }, sensitive)
+    inspectPage({ action: 'inspect', ...data }, sensitive)
   function ref(index: number) {
     const value = inspect().items?.[index]?.ref
     if (!value) throw Error('missing reference')
@@ -137,10 +137,13 @@ it('masks values and sensitive labels in the snapshot and viewport', () => {
   expect(result.image).toBe('YWJj')
   expect(JSON.stringify([result, draw.mock.calls])).not.toMatch(/private|do not show/)
   link.origin = 'https://other.org'
+  link.href = link.origin + '/other'
+  expect(inspect().items?.at(-1)).toHaveProperty('ref')
+  link.protocol = 'http:'
   expect(inspect().items?.at(-1)).not.toHaveProperty('ref')
 })
 
-it('binds one approval to an unchanged element and form state', () => {
+it('binds one reference to an unchanged element and form state', () => {
   const { inspect, ref, field, save, scrollBy } = fixture()
   const id = ref(1)
   expect(inspect({ action: 'fill', ref: id, value: 'demo' })).toEqual({ applied: true })
@@ -166,9 +169,11 @@ it('binds one approval to an unchanged element and form state', () => {
   ).toBe(true)
 })
 
-it('pauses before access to a challenge or unexpected origin', () => {
+it('pauses before access to a challenge or insecure page', () => {
   const { inspect, settings } = fixture()
-  expect(inspect({ origin: 'https://other.org' })).toEqual({ blocked: 'origin' })
+  vi.stubGlobal('location', { protocol: 'http:' })
+  expect(inspect()).toEqual({ blocked: 'origin' })
+  vi.stubGlobal('location', { protocol: 'https:', origin })
   expect(inspect({ action: 'guard' })).toEqual({ applied: true })
   settings.gate = 'password'
   expect(inspect()).toEqual({ blocked: 'login' })
@@ -319,7 +324,7 @@ it.each([
 it('invalidates a confirmed action if the native control snapshot changes', () => {
   const { save, ref } = fixture()
   const button = ref(2)
-  expect(inspectPage({ origin, action: 'click', ref: button }, sensitive, 'changed')).toEqual({
+  expect(inspectPage({ action: 'click', ref: button }, sensitive, 'changed')).toEqual({
     error: 'stale_ref',
   })
   expect(save.click).not.toHaveBeenCalled()

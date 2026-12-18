@@ -1,3 +1,4 @@
+import { toolNames } from '../fixtures/expected-tools.mjs'
 import { compare } from '../../examples/compare.js'
 import { Readable } from 'node:stream'
 import { createInterface } from 'node:readline'
@@ -10,13 +11,12 @@ it('reads public videos over stdio twice, stopping on intervention', async () =>
   const client = new Client({ name: 'smoke', version: '1' })
   const transport = new StdioClientTransport({
     command: process.execPath, stderr: 'pipe', args: [process.env.EGO_TEST_ENTRY ?? 'dist/main.js'],
-    env: { PATH: process.env.PATH ?? '', EGO_BIN: process.env.EGO_BIN ?? 'ego-browser',
-      EGO_GRANTS: 'bilibili.search,bilibili.video,bilibili.ranking' },
+    env: { PATH: process.env.PATH ?? '', EGO_BIN: process.env.EGO_BIN ?? 'ego-browser' },
   })
   const started = performance.now()
   try {
     await client.connect(transport)
-    expect((await client.listTools()).tools).toHaveLength(3)
+    expect((await client.listTools()).tools.map(t => t.name).sort()).toEqual(toolNames)
     console.log('startupMs', Math.round(performance.now() - started))
     const stderr = transport.stderr
     if (!(stderr instanceof Readable)) throw Error('missing diagnostic stream')
