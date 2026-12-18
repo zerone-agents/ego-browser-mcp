@@ -1,0 +1,8 @@
+{
+  "name": "watcha-adapter",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jackwener/browsermcp": "0.0.44"
+  }
+}

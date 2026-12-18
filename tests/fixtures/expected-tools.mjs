@@ -8,7 +8,7 @@ export const watchaNames = [
 ]
 export const readNames = Object.entries(manifest.sites).flatMap(([site, commands]) =>
   Object.entries(commands).filter(([, meta]) => meta.access === 'read').map(([name]) => site + '.' + name),
-).concat(watchaNames).sort()
+).sort()
 
 export const browserNames = [
   'browser.click', 'browser.end', 'browser.fill', 'browser.handoff', 'browser.navigate', 'browser.open',

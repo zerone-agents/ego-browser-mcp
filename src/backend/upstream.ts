@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { isAbsolute, join, resolve as absolute } from 'node:path'
+import { readFile, lstat, readdir } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
@@ -18,8 +19,28 @@ interface Registry {
 }
 type Execute = (provider: object, command: object, args: object, options: object) => Promise<unknown>
 
-// Only the sites modules are needed. Never load the host, MCP server, or user adapters.
-export async function loadAdapters(root = new URL('../', import.meta.resolve('@jackwener/browsermcp/adapter-sdk'))) {
+// Opt-in only. External adapters are trusted Node modules, not sandboxed scripts.
+// Snapshot their implementations at startup so changes require a fresh preflight.
+const pluginName = /^[a-z][a-z0-9_-]*$/
+async function loadPlugins(dir: string, registry: Registry, builtins: Set<string>) {
+  if (!isAbsolute(dir) || !(await lstat(dir)).isDirectory()) throw new Failure('incompatible_runtime')
+  const commands = new Map<string, z.infer<typeof executable>>()
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const site = entry.name
+    if (!entry.isDirectory() || !pluginName.test(site) || site === 'node_modules' || site === 'browser' || builtins.has(site)) continue
+    for (const file of await readdir(join(dir, site), { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith('.js')) continue
+      const name = file.name.slice(0, -3)
+      if (!pluginName.test(name)) continue
+      const raw = await registry.resolve(site, name)
+      const cmd = executable.safeParse(raw).data
+      if (cmd && cmd.site === site && cmd.name === name) commands.set(site + '.' + name, cmd)
+    }
+  }
+  return commands
+}
+
+export async function loadAdapters(root = new URL('../', import.meta.resolve('@jackwener/browsermcp/adapter-sdk')), pluginDir?: string) {
   try {
     const metadata: unknown = JSON.parse(await readFile(new URL('package.json', root), 'utf8'))
     z.object({ version: z.literal('0.0.44') }).parse(metadata)
@@ -51,16 +72,25 @@ export async function loadAdapters(root = new URL('../', import.meta.resolve('@j
       commands[name] = adapterMetadata(raw)
     }
     if (!isDeepStrictEqual(sites, manifest)) throw Error()
+    const plugins = pluginDir
+      ? await loadPlugins(pluginDir, new SiteRegistry([{ dir: absolute(pluginDir), kind: 'user' }]), new Set(files.keys()))
+      : new Map<string, z.infer<typeof executable>>()
+    const pluginSites = new Set<string>()
+    for (const cmd of plugins.values()) {
+      pluginSites.add(cmd.site)
+      const commands = sites[cmd.site] ??= Object.create(null)
+      commands[cmd.name] = adapterMetadata(cmd)
+    }
     async function resolve(site: string, name: string, domain: string) {
-      const raw = await registry.resolve(site, name)
+      const raw = plugins.get(site + '.' + name) ?? await registry.resolve(site, name)
       const cmd = executable.safeParse(raw).data
       if (!cmd || cmd.site !== site || cmd.name !== name || cmd.domain !== domain) throw new Failure('permission_denied')
       return cmd
     }
-    return { dir, sites, argsToShape, validateArgDefinitions, resolve, execute }
+    return { dir, pluginDir, pluginSites, sites, argsToShape, validateArgDefinitions, resolve, execute }
   } catch {
     throw new Failure('incompatible_runtime')
   }
 }
 
-export const adapters = await loadAdapters()
+export const adapters = await loadAdapters(undefined, process.env.EGO_ADAPTER_DIR)

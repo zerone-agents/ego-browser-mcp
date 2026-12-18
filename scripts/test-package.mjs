@@ -1,4 +1,4 @@
-import { readNames, toolNames } from '../tests/fixtures/expected-tools.mjs'
+import { readNames, toolNames, watchaNames } from '../tests/fixtures/expected-tools.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, realpathSync, writeFileSync } from 'node:fs'
@@ -40,17 +40,20 @@ try {
   })
   assert.equal(result.error?.code, 'verification')
   assert.equal(requests, 1)
-  {
+  for (const enabled of [false, true]) {
+    const env = { PATH: process.env.PATH }
+    const extra = enabled ? watchaNames : []
+    if (enabled) env.EGO_ADAPTER_DIR = resolve('plugins')
     const client = new Client({ name: 'package-test', version })
     try {
       await client.connect(new StdioClientTransport({
-        command: bin, cwd, env: { PATH: process.env.PATH },
+        command: bin, cwd, env,
       }))
       assert.equal(client.getServerVersion().version, version)
       assert.ok(client.getInstructions())
       const { tools } = await client.listTools()
-      assert.deepEqual(tools.map(t => t.name).sort(), toolNames)
-      assert.deepEqual(tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name).sort(), readNames)
+      assert.deepEqual(tools.map(t => t.name).sort(), [...toolNames, ...extra].sort())
+      assert.deepEqual(tools.filter(t => t.annotations?.readOnlyHint).map(t => t.name).sort(), [...readNames, ...extra].sort())
       const schema = name => tools.find(tool => tool.name === name).inputSchema
       assert(schema('discord.channels').required.includes('guild'))
       assert(!('cursor' in schema('twitter.search').properties))

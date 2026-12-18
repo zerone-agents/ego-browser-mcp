@@ -8,7 +8,7 @@ it('reads Watcha through the built stdio service without changing account state'
   const client = new Client({ name: 'watcha-smoke', version: '1' })
   const transport = new StdioClientTransport({
     command: process.execPath, args: ['dist/main.js'],
-    env: { PATH: process.env.PATH ?? '', EGO_BIN: process.env.EGO_BIN ?? 'ego-browser' },
+    env: { EGO_ADAPTER_DIR: process.env.WATCHA_PLUGIN_ROOT ?? process.cwd() + '/plugins', PATH: process.env.PATH ?? '', EGO_BIN: process.env.EGO_BIN ?? 'ego-browser' },
   })
   async function first(name: string, args = {}) {
     const reply = await client.callTool({ name: 'watcha.' + name, arguments: args })

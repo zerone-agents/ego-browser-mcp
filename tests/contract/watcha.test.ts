@@ -1,9 +1,12 @@
 import { runInNewContext } from 'node:vm'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { expect, it, vi } from 'vitest'
+import { afterAll, expect, it, vi } from 'vitest'
 import { browserRuntime } from '../../src/backend/runtime.js'
 import { createServer } from '../../src/mcp/server.js'
+
+vi.hoisted(() => vi.stubEnv('EGO_ADAPTER_DIR', process.cwd() + '/plugins'))
+afterAll(() => vi.unstubAllEnvs())
 
 const origin = 'https://watcha.cn'
 const product = origin + '/products/test-app'
@@ -24,7 +27,7 @@ async function fixture() {
   const goto = vi.fn(async (url: string) => url)
   const server = createServer(async task => browserRuntime(task, {
     goto, reload: vi.fn(), cookies: vi.fn(), start: vi.fn(), capture: vi.fn(), fetchJson: vi.fn(),
-    evaluate: async script => runInNewContext(script, {
+    evaluate: async script => script.includes('document.readyState') ? { chars: 2000 } : runInNewContext(script, {
       document, URL, location: { origin }, setTimeout: (cb: () => void) => cb(),
     }),
   }), 5000)
@@ -78,6 +81,7 @@ it('extracts the public entry, handles missing fields and empty reviews', async 
 
 it('keeps unknown reaction state distinct from unselected and rejects a different tab', async () => {
   const { elements, call, client } = await fixture()
+  elements.set('.tab-button.active', [{ innerText: '最新帖子' }])
   expect(await call('hot_posts')).toMatchObject({ code: 'invalid_response' })
   elements.set('.tab-button.active', [{ innerText: '热门帖子' }])
   elements.set('.post-layout', [{
@@ -95,10 +99,15 @@ it('keeps unknown reaction state distinct from unselected and rejects a differen
 it('distinguishes loading, login, both sign-in states and redirects', async () => {
   const { goto, body, call, client } = await fixture()
   const check = () => call('checkin_status')
-  body.innerText = '加载中\n登录后即可查看\n立即签到'
-  expect(await check()).toMatchObject({ code: 'invalid_response' })
-  body.innerText = '登录后即可查看'
+  let loading = true
+  Object.defineProperty(body, 'innerText', { configurable: true, get() {
+    if (!loading) return '登录后即可查看'
+    loading = false
+    return '加载中\n登录后即可查看'
+  } })
   expect(await check()).toMatchObject({ code: 'login' })
+  expect(loading).toBe(false)
+  Object.defineProperty(body, 'innerText', { writable: true, value: '' })
   for (const checkedIn of [false, true]) {
     body.innerText = '1,234\n瓜子\n已连续签到 3 天\n' + (checkedIn ? '今日已签到' : '立即签到')
     expect(await check()).toMatchObject({ data: [{ balance: 1234, checkedIn, streakDays: 3 }] })

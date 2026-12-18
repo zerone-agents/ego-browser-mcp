@@ -1,5 +1,3 @@
-import type { bridge } from '../backend/bridge.js'
-import { watchaTools } from './watcha.js'
 import { z } from 'zod'
 import type { Template } from '../backend/scripts.js'
 import { capabilityProbe } from '../backend/capabilities.js'
@@ -17,7 +15,6 @@ const descriptor = z.object({
 })
 
 export interface Tool {
-  local?: (tab: Pick<ReturnType<typeof bridge>, 'goto' | 'evaluate'>, args: Record<string, unknown>) => Promise<unknown>
   site: string
   command: string
   domain: string
@@ -67,12 +64,10 @@ export function discover(sites: Record<string, Record<string, unknown>>, probe =
   return { tools, excluded }
 }
 
-export const { tools: catalog, excluded } = discover(adapters.sites)
-for (const tool of watchaTools) {
-  const name = tool.site + '.' + tool.command
-  if (catalog.has(name)) throw new Error('Duplicate adapter: ' + name)
-  catalog.set(name, tool)
-}
+const builtinProbe = capabilityProbe(dir)
+const pluginProbe = adapters.pluginDir && capabilityProbe(adapters.pluginDir)
+export const { tools: catalog, excluded } = discover(adapters.sites, (site, command) =>
+  (pluginProbe && adapters.pluginSites.has(site) ? pluginProbe : builtinProbe)(site, command))
 
 export function resolveTool(name: string) {
   const tool = catalog.get(name)
@@ -95,7 +90,7 @@ export function recordResult(response: unknown, out: Report, tool: Tool) {
   for (const row of out.data) {
     const item = z.object({ permalink: z.string().optional(), url: z.string().optional() }).safeParse(row).data
     const url = item?.permalink ?? item?.url
-    if (tool.local && url && out.sources.includes(url)) continue
+    if (url && adapters.pluginSites.has(tool.site) && out.sources.includes(url)) continue
     if (url && /^https:\/\//i.test(url) && URL.canParse(url)) out.sources.push(url)
   }
 }

@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { toolNames } from '../fixtures/expected-tools.mjs'
 import { execFileSync, spawn } from 'node:child_process'
@@ -122,4 +125,39 @@ it('rejects page-dependent arguments over stdio before contacting ego-lite', asy
       expect(reply).not.toHaveProperty('result.structuredContent.handoffSpaceId')
     }
   } finally { app.child.stdin.end(); await app.closed }
+})
+
+it('loads independent read plugins only on opt-in and protects reserved namespaces', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ego-plugins-'))
+  const add = (site: string, name: string, run: string, access = 'read') => {
+    mkdirSync(join(dir, site), { recursive: true })
+    writeFileSync(join(dir, site, name + '.js'), `export default {
+      description: 'Example', domain: 'example.org', access: '${access}',
+      args: [{ name: 'term', type: 'string', required: true }],
+      async run({ tab, args }) { ${run} }
+    }`)
+  }
+  try {
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}')
+    add('sample', 'lookup', 'await tab.goto("https://example.org"); return [{ term: args.term }]')
+    add('sample', 'write', 'return []', 'write')
+    add('sample', 'click', 'return tab.click("x")')
+    add('sample', '_helper', 'return []')
+    add('browser', 'open', 'return []')
+    add('reddit', 'search', 'return []')
+    symlinkSync('lookup.js', join(dir, 'sample', 'alias.js'))
+    for (const enabled of [false, true, false]) {
+      const app = launch('tests/fixtures/offline.mjs', enabled ? { EGO_ADAPTER_DIR: dir } : {})
+      try {
+        const response = await app.initialize()
+        const { result } = z.object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) }).parse(response)
+        expect(result.tools.map(t => t.name).sort()).toEqual(enabled ? [...toolNames, 'sample.lookup'].sort() : toolNames)
+        app.send('tools/call', { name: 'sample.lookup', arguments: { term: 'hello' } }, 3)
+        expect(await app.receive(3)).toMatchObject({ result: { structuredContent: enabled
+          ? { status: 'ok', data: [{ term: 'hello' }], residual: [] } : { code: 'unknown_tool' } } })
+        app.send('tools/call', { name: 'reddit.search', arguments: { query: 'test' } }, 4)
+        expect(await app.receive(4)).toMatchObject({ result: { structuredContent: { status: 'ok', nextCursor: 't3_example' } } })
+      } finally { app.child.stdin.end(); await app.closed }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
