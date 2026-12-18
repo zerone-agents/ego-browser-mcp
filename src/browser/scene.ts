@@ -12,6 +12,7 @@ export function sceneView(cmd: SceneCommand, point?: Point, focus = false) {
     canvasIds?: WeakMap<Element, string>
     lostFocus?: boolean
     watching?: boolean
+    dragCanvas?: Element | undefined
     focusedCanvas?: Element | undefined
   }
   // Ego Lite renders in a background Space where hasFocus() starts false.
@@ -20,6 +21,13 @@ export function sceneView(cmd: SceneCommand, point?: Point, focus = false) {
     state.watching = true
     // Element blur does not bubble to window. Watch only the canvas involved
     // in this gesture so ordinary viewport clicks can change focus freely.
+    document.addEventListener(
+      'focus',
+      (event) => {
+        if (event.target === state.dragCanvas) state.focusedCanvas = state.dragCanvas
+      },
+      true,
+    )
     document.addEventListener(
       'blur',
       (event) => {
@@ -83,12 +91,14 @@ export function sceneView(cmd: SceneCommand, point?: Point, focus = false) {
       )
     )
       return { error: 'unsafe_target' }
-    // Viewport drags keep viewport coordinates. Only the starting hit owns
-    // focus tracking, never an endpoint visited during preflight or motion.
-    if (cmd.op === 'pointer' && !target && cmd.args.gesture.type === 'drag') {
+    // Bind the starting canvas before mousedown, even if it only gains
+    // focus during the drag. Never require focus from a passive canvas.
+    if (cmd.op === 'pointer' && cmd.args.gesture.type === 'drag') {
       const { x, y } = cmd.args.gesture
-      if (point.x === x && point.y === y && hit.tagName === 'CANVAS' && hit === document.activeElement)
-        state.focusedCanvas = hit
+      if (point.x === x && point.y === y && hit.tagName === 'CANVAS') {
+        state.dragCanvas = hit
+        if (document.activeElement === hit) state.focusedCanvas = hit
+      }
     }
   }
   return { info, area }
@@ -295,7 +305,7 @@ export function sceneScript(cmd: SceneCommand) {
     const {frameTree}=await page.cdp('Page.getFrameTree')
     const {executionContextId:contextId}=await page.cdp('Page.createIsolatedWorld',{
       frameId:frameTree.frame.id,worldName:"ego-mcp-scene"})
-    await page.cdp('Runtime.evaluate',{contextId,expression:"globalThis.lostFocus=false;globalThis.focusedCanvas=undefined"})
+    await page.cdp('Runtime.evaluate',{contextId,expression:"globalThis.lostFocus=false;globalThis.dragCanvas=globalThis.focusedCanvas=undefined"})
     let origin
     const inspect=async(point,focus)=>{
       const {result}=await page.cdp('Runtime.evaluate',{contextId,returnByValue:true,

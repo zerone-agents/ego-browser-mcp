@@ -258,3 +258,30 @@ it('tracks a focused canvas only at the start of a viewport drag', () => {
   doc.activeElement = null
   expect(sceneView(drag, end).error).toBe('focus_lost')
 })
+
+it('remembers focus gained and lost between viewport drag steps without requiring initial focus', () => {
+  const events = new EventTarget()
+  const canvasNode = { tagName: 'CANVAS', closest: () => null }
+  const doc = Object.assign(events, {
+    activeElement: null as object | null,
+    querySelectorAll: () => [],
+    elementFromPoint: () => canvasNode,
+  })
+  for (const [key, value] of Object.entries({
+    document: doc, window: new EventTarget(), innerWidth: 300, innerHeight: 200, devicePixelRatio: 1,
+    canvasIds: new WeakMap(), watching: false, lostFocus: false, focusedCanvas: undefined, dragCanvas: undefined,
+  })) vi.stubGlobal(key, value)
+  const drag = pointer('drag')
+  const move = { x: 8, y: 6 }
+  expect(sceneView(drag, { x: 0, y: 0 }).error).toBeUndefined()
+  expect(sceneView(drag, move).error).toBeUndefined()
+  const fire = (type: string, target: object) =>
+    events.dispatchEvent(Object.defineProperty(new Event(type), 'target', { value: target }))
+  fire('focus', {})
+  expect(sceneView(drag, move).error).toBeUndefined()
+  doc.activeElement = canvasNode
+  fire('focus', canvasNode)
+  fire('blur', canvasNode)
+  fire('focus', canvasNode)
+  expect(sceneView(drag, move).error).toBe('focus_lost')
+})

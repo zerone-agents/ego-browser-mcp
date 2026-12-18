@@ -24,9 +24,20 @@ function draw(){
 }
 c.onkeydown=e=>{if(e.code==='KeyB'){held=true;c.blur();draw()}if(e.code==='KeyW' && e.shiftKey && e.isTrusted){held=true;distance=100;draw()}}
 window.onkeyup=e=>{if(e.code==='KeyW'||e.code==='KeyB'){held=false;draw()}}
-c.onmousedown=e=>{drag=true;if(e.offsetX===40 && e.offsetY===80)c.blur();draw()}
+let blurOnMove=false
+c.onmousedown=e=>{
+  drag=true
+  if(e.offsetX===40 && e.offsetY===80)c.blur()
+  if(e.offsetX===40 && e.offsetY===90){c.focus();blurOnMove=true}
+  draw()
+}
 c.onmouseup=()=>{drag=false;draw()}
-c.onmousemove=e=>{if(e.isTrusted && drag){turn+=e.movementX;draw()}}
+c.onmousemove=e=>{
+  if(!e.isTrusted || !drag)return
+  turn+=e.movementX
+  if(blurOnMove && document.activeElement===c){blurOnMove=false;c.blur()}
+  draw()
+}
 draw()
 </script>`
 
@@ -143,6 +154,17 @@ it('moves and turns in WebGL with trusted input, releases controls and captures 
     expect((await call('snapshot')).data.items).toContainEqual({
       role: 'heading',
       name: '100 80 false false',
+    })
+    expect((await call('canvas')).data.canvases).toMatchObject([{ id: canvas, focused: false }])
+    const lateFocus = await client.callTool({
+      name: 'browser.pointer',
+      arguments: { sessionId, gesture: { type: 'drag', x: 72, y: 122, endX: 152, endY: 122 } },
+    })
+    expect(lateFocus.structuredContent).toMatchObject({ code: 'focus_lost' })
+    // Only the first 10px step ran, and mouseup cleared the drag flag.
+    expect((await call('snapshot')).data.items).toContainEqual({
+      role: 'heading',
+      name: '100 90 false false',
     })
     next = 'login'
     const blocked = await client.callTool({
