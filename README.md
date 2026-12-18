@@ -21,7 +21,7 @@
 项目地址 https://github.com/zerone-agents/ego-browser-mcp
 
 1. 阅读项目 README，检查已有配置、Node.js 和 ego-lite。保留客户端权限策略和其他服务，不覆盖同名配置。若无法确定目标客户端，请先问我。
-2. 使用官方 npm 包 @zerone-agents/ego-browser-mcp@0.4.0。选择源码安装时，使用 v0.4.0 标签，按 README 用 pnpm 构建并运行 doctor。
+2. 使用官方 npm 包 @zerone-agents/ego-browser-mcp@0.5.0。选择源码安装时，使用 v0.5.0 标签，按 README 用 pnpm 构建并运行 doctor。
 3. 在客户端注册名为 ego 的 stdio 服务。使用稳定的绝对路径，确保客户端能找到 ego-browser。将配套的 ego-browser-mcp Skill 放入客户端的 skills 目录。
 4. 保留客户端的工具确认流程，不需要配置命令或网站授权。不要导入浏览器资料、读取私人内容或索取登录凭据。
 5. 验证 MCP 初始化和工具列表，检查 browser.open 和兼容的只读查询工具是否可发现。最后告诉我安装版本、配置和 Skill 路径、验证结果，以及是否需要重启客户端。无法完成的步骤请说明原因。
@@ -31,7 +31,7 @@
 
 没有站点 Adapter 时，直接使用 `browser.open` 打开 HTTPS 页面。例如用户已在 Ego Lite 登录观猹，可直接打开 `https://watcha.cn`。网站要求登录、验证码或拒绝访问时停止并交接。用户交还控制后，通用会话使用原连接和 `sessionId` 调用 `browser.resume`，站点查询则按需重新执行未完成的读取。参见[会话示例与接管流程](docs/browser.md)。
 
-当前源码新增[画布键鼠输入与真实截图](docs/browser.md#canvas-与-webgl)。使用 `browser.canvas` 列出或聚焦画布，`browser.key` 和 `browser.pointer` 发送限时按键和鼠标手势。`browser.screenshot` 默认脱敏，显式选择 `pixels` 才返回可能含隐私的真实图像。下方 0.4.0 安装包尚不含这些能力。
+0.5.0 新增[画布键鼠输入与真实截图](docs/browser.md#canvas-与-webgl)。使用 `browser.canvas` 列出或聚焦画布，`browser.key` 和 `browser.pointer` 发送限时按键和鼠标手势。`browser.screenshot` 默认脱敏，显式选择 `pixels` 才返回可能含隐私的真实图像。
 
 ## 快速开始
 
@@ -81,16 +81,16 @@ codex mcp get ego
 请列出 ego 服务当前可用的 MCP 工具，不要调用它们。
 ```
 
-当前源码在协议层列出 103 个只读站点工具和 15 个浏览器工具。部分客户端按需加载工具，可能需要先用 FindTool 查找。若客户端找不到浏览器，检查 `EGO_BIN` 是否指向 `ego-browser` 的绝对路径。需要多步查询指导时可继续[安装 Skill](#可选-skill)。
+0.5.0 在协议层列出 103 个只读站点工具和 15 个浏览器工具。部分客户端按需加载工具，可能需要先用 FindTool 查找。若客户端找不到浏览器，检查 `EGO_BIN` 是否指向 `ego-browser` 的绝对路径。需要多步查询指导时可继续[安装 Skill](#可选-skill)。
 
 ## 使用安装包
 
-以下示例使用 [0.4.0 版本](https://github.com/zerone-agents/ego-browser-mcp/releases/tag/v0.4.0)。
+以下示例使用 [0.5.0 版本](https://github.com/zerone-agents/ego-browser-mcp/releases/tag/v0.5.0)。
 
 **本地 tgz**　从 [GitHub Releases](https://github.com/zerone-agents/ego-browser-mcp/releases) 下载所需版本，或在源码目录执行 `pnpm pack:release` 生成安装包。在准备长期保留的安装目录中执行以下命令，将示例路径替换为实际文件路径。
 
 ```sh
-npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-0.4.0.tgz"
+npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-0.5.0.tgz"
 ./node_modules/.bin/ego-browser-mcp --version
 ./node_modules/.bin/ego-browser-mcp --skill-path
 ```
@@ -104,7 +104,7 @@ npm install "/absolute/path/to/zerone-agents-ego-browser-mcp-0.4.0.tgz"
   "mcpServers": {
     "ego": {
       "command": "npx",
-      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.4.0"]
+      "args": ["-y", "@zerone-agents/ego-browser-mcp@0.5.0"]
     }
   }
 }
@@ -126,7 +126,7 @@ if [ -f "$skill_src/SKILL.md" ] && [ ! -e "$skills_dir/ego-browser-mcp" ]; then
 fi
 ```
 
-使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.4.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改客户端权限。
+使用 npx 时，也可以下载对应版本的 `ego-browser-mcp-skill-0.5.0.tar.gz`，将其中的 `ego-browser-mcp` 目录解压到客户端的 skills 目录。重新加载后，用 `$ego-browser-mcp` 指定该 Skill。安装 Skill 不会注册服务或修改客户端权限。
 
 ## Adapter 发现和复用
 
